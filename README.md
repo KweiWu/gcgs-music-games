@@ -1,5 +1,5 @@
 
-# GCS Arcade Ranking
+# CGS Arcade Ranking
 
 基于 Next.js 和 Supabase 的校园音游排名网站，项目名称为 **CAMPUS ARCADE**。
 

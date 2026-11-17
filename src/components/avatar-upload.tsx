@@ -45,10 +45,8 @@ export default function AvatarUpload({
 
     try {
       const supabase = createClient();
-
       const filePath = `${userId}/avatar.webp`;
 
-      // 将图片统一转换为 WebP，确保文件路径和实际格式一致。
       const image = new Image();
       const objectUrl = URL.createObjectURL(file);
 
@@ -111,10 +109,23 @@ export default function AvatarUpload({
         .from("avatars")
         .getPublicUrl(filePath);
 
-      const newAvatarUrl = `${data.publicUrl}?t=${Date.now()}`;
+      const publicAvatarUrl = data.publicUrl;
 
-      setAvatarUrl(newAvatarUrl);
-      setMessage("头像上传成功！");
+      const { error: syncError } = await supabase.rpc(
+        "set_my_avatar_url",
+        {
+          p_avatar_url: publicAvatarUrl,
+        }
+      );
+
+      if (syncError) {
+        console.error("Avatar database sync error:", syncError);
+        setMessage("头像文件已上传，但资料同步失败，请稍后重试。");
+        return;
+      }
+
+      setAvatarUrl(`${publicAvatarUrl}?t=${Date.now()}`);
+      setMessage("头像上传并同步成功！");
       router.refresh();
     } catch (error) {
       console.error("Avatar upload error:", error);

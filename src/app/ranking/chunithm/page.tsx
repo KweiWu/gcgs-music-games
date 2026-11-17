@@ -13,6 +13,7 @@ type LeaderboardEntry = {
   score: number;
   rating: number | null;
   achieved_on: string | null;
+  avatar_url: string | null;
 };
 
 export default async function ChunithmRankingPage() {
@@ -23,7 +24,7 @@ export default async function ChunithmRankingPage() {
   const { data: entries, error } = await supabase
     .from("leaderboard_entries")
     .select(
-      "id, display_name, song_title, difficulty, score, rating, achieved_on"
+      "id, display_name, song_title, difficulty, score, rating, achieved_on, avatar_url"
     )
     .eq("game", "chunithm")
     .order("rating", { ascending: false })
@@ -37,7 +38,7 @@ export default async function ChunithmRankingPage() {
       <header className="border-b border-[#DCEFF2] bg-white px-6 py-5">
         <div className="mx-auto flex max-w-6xl items-center justify-between">
           <Link href="/" className="font-black text-[#168FA5]">
-            ♪ CAMPUS ARCADE
+            🎮 CAMPUS ARCADE
           </Link>
 
           <Link
@@ -113,8 +114,16 @@ export default async function ChunithmRankingPage() {
                     </span>
 
                     <div className="flex min-w-0 items-center gap-3">
-                      <div className="flex h-11 w-11 shrink-0 items-center justify-center rounded-full bg-[#DDF8FA]">
-                        🎮
+                      <div className="flex h-11 w-11 shrink-0 items-center justify-center overflow-hidden rounded-full bg-[#DDF8FA]">
+                        {entry.avatar_url ? (
+                          <img
+                            src={entry.avatar_url}
+                            alt="玩家头像"
+                            className="h-full w-full object-cover"
+                          />
+                        ) : (
+                          <span className="text-xl">🎮</span>
+                        )}
                       </div>
 
                       <div className="min-w-0">
@@ -142,7 +151,7 @@ export default async function ChunithmRankingPage() {
                   </h3>
 
                   <p className="mt-2 text-sm text-[#9AB3B9]">
-                    等待已认证玩家提交并通过审核的成绩。
+                    等待已完成学籍验证的玩家提交并通过审核的成绩。
                   </p>
 
                   <Link

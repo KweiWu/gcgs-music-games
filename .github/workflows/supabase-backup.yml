@@ -1,0 +1,46 @@
+
+name: Supabase Database Backup
+
+on:
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+jobs:
+  backup:
+    runs-on: ubuntu-latest
+
+    steps:
+      - name: Create backup directory
+        run: mkdir -p backup
+
+      - name: Export Supabase database
+        env:
+          PGPASSWORD: ${{ secrets.SUPABASE_DB_PASSWORD }}
+          PGSSLMODE: require
+        run: |
+          FILE="supabase-backup-$(date -u +%Y%m%d-%H%M%S)-${GITHUB_RUN_ID}.dump"
+          docker run --rm \
+            -v "$GITHUB_WORKSPACE/backup:/backup" \
+            -e PGPASSWORD \
+            -e PGSSLMODE \
+            postgres:17 \
+            pg_dump \
+              --host=aws-0-ap-northeast-1.pooler.supabase.com \
+              --port=5432 \
+              --username=postgres.nxlwzdtkcuraahpmbnin \
+              --dbname=postgres \
+              --format=custom \
+              --no-owner \
+              --no-privileges \
+              --file="/backup/$FILE" \
+              --verbose
+
+      - name: Upload backup artifact
+        uses: actions/upload-artifact@v4
+        with:
+          name: supabase-database-backup
+          path: backup/*.dump
+          if-no-files-found: error
+          retention-days: 7

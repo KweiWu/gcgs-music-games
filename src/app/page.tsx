@@ -97,7 +97,9 @@ export default async function Home() {
             <Link href="/ranking" className="hover:text-[#159EB3]">
               排行榜
             </Link>
-
+             <Link href="/arcade" className="hover:text-[#159EB3]">
+              Arcade 模拟器
+            </Link>
             <Link href="/submit" className="hover:text-[#159EB3]">
               提交成绩
             </Link>

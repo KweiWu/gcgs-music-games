@@ -41,3 +41,6 @@ yarn-error.log*
 next-env.d.ts
 # Supabase local temporary files
 supabase/.temp/
+# Supabase database backups
+supabase-backup-*.dump
+supabase-backup-*.sql

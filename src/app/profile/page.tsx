@@ -1,10 +1,12 @@
-
+﻿
 import Link from "next/link";
 import { connection } from "next/server";
 import { redirect } from "next/navigation";
 import { createClient } from "@/lib/supabase/server";
+import { createAdminClient } from "@/lib/supabase/admin";
 import EditProfile from "@/components/edit-profile";
 import AvatarUpload from "@/components/avatar-upload";
+import WaterfishRecordsPreview from "@/components/waterfish-records-preview";
 
 export const instant = false;
 
@@ -45,6 +47,24 @@ export default async function ProfilePage() {
         .from("avatars")
         .getPublicUrl(`${user.id}/avatar.webp`).data.publicUrl
     : null;
+
+  // 查询当前用户的水鱼绑定状态
+  let waterfishConnected = false;
+
+  try {
+    const admin = createAdminClient();
+
+    const { data: providerConnection } = await admin
+      .from("provider_connections")
+      .select("id")
+      .eq("user_id", user.id)
+      .eq("provider", "waterfish")
+      .maybeSingle();
+
+    waterfishConnected = Boolean(providerConnection);
+  } catch {
+    // 数据库表尚未部署或查询失败时，不影响个人资料页面。
+  }
 
   const verificationStatus = profile?.student_verification_status;
 
@@ -128,6 +148,38 @@ export default async function ProfilePage() {
                 {verificationLinkLabel}
               </Link>
             </div>
+
+            <div className="rounded-2xl border border-[#D5F0F2] p-5">
+              <p className="text-sm text-[#7899A1]">
+                第三方查分器绑定
+              </p>
+
+              <div className="mt-2 flex flex-wrap items-center justify-between gap-3">
+                <div>
+                  <p className="font-semibold">
+                    水鱼查分器（Diving-Fish）
+                  </p>
+                  <p className="mt-1 text-sm text-[#7899A1]">
+                    {waterfishConnected
+                      ? "账号已成功绑定"
+                      : "尚未绑定水鱼账号"}
+                  </p>
+                </div>
+
+                <Link
+                  href="/api/auth/waterfish/connect"
+                  className="inline-flex rounded-xl bg-[#168FA5] px-5 py-2.5 text-sm font-bold text-white transition hover:bg-[#11788A]"
+                >
+                  {waterfishConnected ? "重新绑定" : "绑定水鱼账号"}
+                </Link>
+              </div>
+
+              <p className="mt-3 text-xs text-[#7899A1]">
+                绑定后，网站将通过授权读取你的 maimai DX 和 CHUNITHM 成绩。
+              </p>
+            </div>
+
+            {waterfishConnected && <WaterfishRecordsPreview />}
 
             <div>
               <p className="text-sm text-[#7899A1]">账号状态</p>

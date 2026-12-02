@@ -1,12 +1,13 @@
+﻿
 import { createHash, randomBytes } from "node:crypto";
 import { NextRequest, NextResponse } from "next/server";
 import { createClient } from "@/lib/supabase/server";
 import { encryptToken } from "@/lib/crypto";
 
-
 const AUTH_ISSUER = "https://auth.diving-fish.com";
 
 const REDIRECT_URI =
+  process.env.WATERFISH_REDIRECT_URI ||
   "https://cgs-music-game-ranking.netlify.app/api/auth/waterfish/callback";
 
 const COOKIE_NAME = "waterfish_oauth_transaction";

@@ -351,6 +351,37 @@ export default function ArcadeStage({
   const comboRef = useRef(0);
 
   const arenaRef = useRef<HTMLDivElement | null>(null);
+  const fieldRef = useRef<HTMLDivElement | null>(null);
+  const [isFullscreen, setIsFullscreen] = useState(false);
+
+  useEffect(() => {
+    function handleFullscreenChange() {
+      setIsFullscreen(document.fullscreenElement === fieldRef.current);
+    }
+
+    document.addEventListener("fullscreenchange", handleFullscreenChange);
+    return () => {
+      document.removeEventListener(
+        "fullscreenchange",
+        handleFullscreenChange
+      );
+    };
+  }, []);
+
+  const toggleFullscreen = useCallback(async () => {
+    const target = fieldRef.current;
+    if (!target) return;
+
+    try {
+      if (document.fullscreenElement === target) {
+        await document.exitFullscreen();
+      } else if (target.requestFullscreen) {
+        await target.requestFullscreen();
+      }
+    } catch {
+      // Ignore fullscreen permission errors.
+    }
+  }, []);
 
   statusRef.current = status;
 
@@ -908,14 +939,25 @@ export default function ArcadeStage({
       clearPressedSources();
     }
 
+    function handleContextMenu(event: MouseEvent) {
+      if (
+        statusRef.current === "playing" ||
+        statusRef.current === "countdown"
+      ) {
+        event.preventDefault();
+      }
+    }
+
     window.addEventListener("keydown", handleKeyDown);
     window.addEventListener("keyup", handleKeyUp);
     window.addEventListener("blur", handleBlur);
+    window.addEventListener("contextmenu", handleContextMenu);
 
     return () => {
       window.removeEventListener("keydown", handleKeyDown);
       window.removeEventListener("keyup", handleKeyUp);
       window.removeEventListener("blur", handleBlur);
+      window.removeEventListener("contextmenu", handleContextMenu);
     };
   }, [keyMap, pressZone, releaseZone, clearPressedSources]);
 
@@ -1134,7 +1176,7 @@ export default function ArcadeStage({
       const offset = chartTime - note.time;
       if (Math.abs(offset) > JUDGMENT_WINDOW) continue;
 
-      if (!isPointNearZone(point, note.zone, 15)) continue;
+      if (!isPointNearZone(point, note.zone, 18)) continue;
 
       const judgment = calculateJudgment(offset);
       if (judgment === "miss") continue;
@@ -1157,6 +1199,8 @@ export default function ArcadeStage({
     event: PointerEvent<HTMLDivElement>
   ) => {
     if (statusRef.current !== "playing") return;
+
+    event.preventDefault();
 
     const rect = arenaRef.current?.getBoundingClientRect();
     if (!rect || rect.width <= 0 || rect.height <= 0) return;
@@ -1191,7 +1235,7 @@ export default function ArcadeStage({
     for (const slide of activeSlidesRef.current.values()) {
       if (slide.pointerId !== event.pointerId) continue;
 
-      if (isPointNearZone(point, slide.endZone, 13)) {
+      if (isPointNearZone(point, slide.endZone, 17)) {
         slide.reachedEnd = true;
       }
     }
@@ -1227,9 +1271,21 @@ export default function ArcadeStage({
   };
 
   return (
-    <section className="grid gap-6 lg:grid-cols-[minmax(0,1fr)_280px]">
+    <section
+      onContextMenu={(event) => event.preventDefault()}
+      className="grid select-none gap-6 lg:grid-cols-[minmax(0,1fr)_280px]"
+    >
       {/* Game field */}
-      <div className="relative flex min-h-[520px] items-center justify-center overflow-hidden rounded-3xl border border-white/10 bg-[#0B1929] p-5 md:min-h-[650px]">
+      <div
+        ref={fieldRef}
+        onContextMenu={(event) => event.preventDefault()}
+        style={{ WebkitTouchCallout: "none" }}
+        className={`relative flex touch-none select-none items-center justify-center overflow-hidden border border-white/10 bg-[#0B1929] ${
+          isFullscreen
+            ? "h-screen w-screen rounded-none p-3"
+            : "min-h-[580px] rounded-3xl p-4 md:min-h-[760px] md:p-6"
+        }`}
+      >
         {coverUrl && (
           // eslint-disable-next-line @next/next/no-img-element
           <img
@@ -1242,11 +1298,85 @@ export default function ArcadeStage({
         )}
         <div className="pointer-events-none absolute inset-0 bg-[radial-gradient(circle_at_center,rgba(16,185,220,0.16),transparent_58%)]" />
 
+        {/* Whiteboard quick controls (always reachable in fullscreen) */}
+        <div className="absolute right-4 top-4 z-50 flex items-center gap-2">
+          {isFullscreen && status === "idle" && (
+            <button
+              type="button"
+              onClick={startCountdown}
+              className="rounded-xl bg-cyan-400 px-4 py-2.5 text-sm font-black text-[#07111F] shadow-lg transition hover:bg-cyan-300"
+            >
+              START
+            </button>
+          )}
+          {isFullscreen && status === "playing" && (
+            <button
+              type="button"
+              onClick={pauseGame}
+              className="rounded-xl border border-yellow-400/50 bg-[#07111F]/80 px-4 py-2.5 text-sm font-bold text-yellow-300 backdrop-blur-md transition hover:bg-yellow-400/20"
+            >
+              PAUSE
+            </button>
+          )}
+          {isFullscreen && status === "paused" && (
+            <button
+              type="button"
+              onClick={() => void resumeGame()}
+              className="rounded-xl bg-cyan-400 px-4 py-2.5 text-sm font-black text-[#07111F] shadow-lg transition hover:bg-cyan-300"
+            >
+              RESUME
+            </button>
+          )}
+          {isFullscreen && (status === "paused" || status === "finished") && (
+            <button
+              type="button"
+              onClick={startCountdown}
+              className="rounded-xl border border-white/20 bg-[#07111F]/80 px-4 py-2.5 text-sm font-bold text-white backdrop-blur-md transition hover:bg-white/15"
+            >
+              RESTART
+            </button>
+          )}
+          <button
+            type="button"
+            onClick={() => void toggleFullscreen()}
+            className="rounded-xl border border-cyan-400/40 bg-[#07111F]/80 px-3.5 py-2 text-xs font-bold text-cyan-200 backdrop-blur-md transition hover:bg-cyan-400/20"
+          >
+            {isFullscreen ? "退出白板全屏" : "白板全屏"}
+          </button>
+        </div>
+
+        {/* Fullscreen HUD badge */}
+        {isFullscreen && (
+          <div className="pointer-events-none absolute left-5 top-5 z-50 rounded-2xl border border-white/15 bg-[#07111F]/80 px-4 py-3 backdrop-blur-md">
+            <p className="text-xs font-bold tracking-widest text-cyan-300">
+              {ACTIVE_CHART.title}
+            </p>
+            <div className="mt-1 flex items-baseline gap-3">
+              <span className="text-2xl font-black tabular-nums text-amber-300">
+                {achievementText}%
+              </span>
+              <span
+                className={`rounded-md border px-2 py-0.5 text-sm font-black ${rankBadgeStyle(
+                  rank
+                )}`}
+              >
+                {rank}
+              </span>
+            </div>
+          </div>
+        )}
+
         <div
           ref={arenaRef}
+          onContextMenu={(event) => event.preventDefault()}
           onPointerDown={handleArenaPointerDown}
           onPointerMove={handleArenaPointerMove}
-          className="relative aspect-square w-full max-w-[580px]"
+          style={{ WebkitTouchCallout: "none" }}
+          className={`relative aspect-square touch-none select-none ${
+            isFullscreen
+              ? "h-[min(92vh,92vw)] w-[min(92vh,92vw)]"
+              : "w-full max-w-[740px]"
+          }`}
         >
           <div className="absolute inset-[8%] rounded-full border border-cyan-400/25 shadow-[0_0_60px_rgba(34,211,238,0.06)]" />
 
@@ -1280,7 +1410,7 @@ export default function ArcadeStage({
               return (
                 <div
                   key={note.id}
-                  className="pointer-events-none absolute z-30 h-[15%] w-[15%] -translate-x-1/2 -translate-y-1/2"
+                  className="pointer-events-none absolute z-30 h-[17.5%] w-[17.5%] -translate-x-1/2 -translate-y-1/2"
                   style={{
                     left: `${targetX}%`,
                     top: `${targetY}%`,
@@ -1515,8 +1645,8 @@ export default function ArcadeStage({
                       left: `${holdX}%`,
                       top: `${holdY}%`,
                       width: `${holdLength}%`,
-                      height: isHolding ? "4.6%" : "3.8%",
-                      minHeight: "10px",
+                      height: isHolding ? "5.4%" : "4.6%",
+                      minHeight: "12px",
                       transform: `translateY(-50%) rotate(${holdAngle}deg)`,
                       transformOrigin: "0% 50%",
                     }}
@@ -1548,7 +1678,7 @@ export default function ArcadeStage({
 
                     {/* Slide endpoint */}
                     <div
-                      className={`pointer-events-none absolute z-20 flex h-[9%] w-[9%] items-center justify-center rounded-full border-[3px] text-[10px] font-black ${
+                      className={`pointer-events-none absolute z-20 flex h-[11.5%] w-[11.5%] items-center justify-center rounded-full border-[3px] text-xs font-black ${
                         isEach
                           ? "border-amber-300 bg-amber-500/20 text-amber-100 shadow-[0_0_22px_rgba(251,191,36,0.7)]"
                           : "border-sky-300 bg-sky-500/20 text-sky-100 shadow-[0_0_22px_rgba(56,189,248,0.7)]"
@@ -1580,7 +1710,7 @@ export default function ArcadeStage({
                 {/* Note head */}
                 {isSlide ? (
                   <div
-                    className={`pointer-events-none absolute z-30 flex h-[9.5%] w-[9.5%] items-center justify-center ${
+                    className={`pointer-events-none absolute z-30 flex h-[11.5%] w-[11.5%] items-center justify-center ${
                       isSliding ? "scale-110" : ""
                     }`}
                     style={{
@@ -1612,14 +1742,14 @@ export default function ArcadeStage({
                   <div
                     className={`pointer-events-none absolute z-30 flex items-center justify-center rounded-full ${
                       isHold
-                        ? `h-[9%] w-[9%] border-[4px] ${
+                        ? `h-[11%] w-[11%] border-[4px] ${
                             isBreak
                               ? "border-orange-300 bg-red-500/80 shadow-[0_0_25px_rgba(249,115,22,0.9)]"
                               : isEach
                                 ? "border-amber-200 bg-amber-400/80 shadow-[0_0_25px_rgba(251,191,36,0.85)]"
                                 : "border-pink-200 bg-pink-500/80 shadow-[0_0_25px_rgba(244,114,182,0.85)]"
                           }`
-                        : `h-[8.5%] w-[8.5%] ${tapRingStyle}`
+                        : `h-[10.5%] w-[10.5%] ${tapRingStyle}`
                     } ${
                       isHolding ? "scale-110 ring-4 ring-white/50" : ""
                     }`}
@@ -1679,7 +1809,7 @@ export default function ArcadeStage({
           })}
 
           {/* Center C / Live maimai DX Combo & Achievement HUD */}
-          <div className="absolute left-1/2 top-1/2 z-20 flex h-[27%] w-[27%] -translate-x-1/2 -translate-y-1/2 items-center justify-center">
+          <div className="absolute left-1/2 top-1/2 z-20 flex h-[29%] w-[29%] -translate-x-1/2 -translate-y-1/2 items-center justify-center">
             <button
               type="button"
               aria-label="Center C zone"
@@ -1761,17 +1891,17 @@ export default function ArcadeStage({
                   left: `${zone.x}%`,
                   top: `${zone.y}%`,
                 }}
-                className={`absolute z-20 flex h-[17%] w-[17%] -translate-x-1/2 -translate-y-1/2 touch-none select-none flex-col items-center justify-center rounded-full border-2 transition-all duration-75 ${
+                className={`absolute z-20 flex h-[22.5%] w-[22.5%] -translate-x-1/2 -translate-y-1/2 touch-none select-none flex-col items-center justify-center rounded-full border-[3px] transition-all duration-75 ${
                   active
-                    ? "scale-90 border-white bg-cyan-300 text-[#07111F] shadow-[0_0_40px_rgba(34,211,238,0.95)]"
-                    : "border-cyan-400/50 bg-[#102B40] text-cyan-100 shadow-[0_0_22px_rgba(34,211,238,0.12)] hover:border-cyan-300"
+                    ? "scale-92 border-white bg-cyan-300 text-[#07111F] shadow-[0_0_48px_rgba(34,211,238,0.95)]"
+                    : "border-cyan-400/60 bg-[#102B40]/90 text-cyan-100 shadow-[0_0_26px_rgba(34,211,238,0.18)] hover:border-cyan-300"
                 }`}
               >
-                <span className="text-xl font-black md:text-3xl">
+                <span className="text-2xl font-black md:text-4xl">
                   {zone.id}
                 </span>
 
-                <span className="mt-1 text-[10px] font-bold tracking-widest opacity-70 md:text-xs">
+                <span className="mt-1 text-xs font-bold tracking-widest opacity-75 md:text-sm">
                   {zone.key}
                 </span>
               </button>

@@ -20,7 +20,7 @@ export default function ArcadePage() {
         </Link>
       </header>
 
-      <div className="mx-auto max-w-7xl px-4 py-6 md:px-8">
+      <div className="mx-auto max-w-[1600px] px-4 py-6 md:px-8">
         <div className="mb-6 flex flex-wrap items-end justify-between gap-4">
           <div>
             <p className="text-xs font-bold tracking-[0.3em] text-cyan-400">

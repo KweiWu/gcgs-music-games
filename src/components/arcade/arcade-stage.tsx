@@ -115,6 +115,52 @@ const KEY_MAPS: Record<KeyPreset, Record<string, ZoneId>> = {
 };
 
 const JUDGMENT_WINDOW = 150;
+const HOLD_TAIL_FORGIVE_MS = 180;
+const SLIDE_END_EARLY_WINDOW = 250;
+const SLIDE_END_LATE_WINDOW = 280;
+
+/** Builds an SVG arc-annulus sector path in 0..100 viewBox coordinates. */
+function describeArcSector(
+  cx: number,
+  cy: number,
+  innerR: number,
+  outerR: number,
+  startDeg: number,
+  endDeg: number
+) {
+  const toRad = (deg: number) => (deg * Math.PI) / 180;
+  const x1 = cx + outerR * Math.cos(toRad(startDeg));
+  const y1 = cy + outerR * Math.sin(toRad(startDeg));
+  const x2 = cx + outerR * Math.cos(toRad(endDeg));
+  const y2 = cy + outerR * Math.sin(toRad(endDeg));
+  const x3 = cx + innerR * Math.cos(toRad(endDeg));
+  const y3 = cy + innerR * Math.sin(toRad(endDeg));
+  const x4 = cx + innerR * Math.cos(toRad(startDeg));
+  const y4 = cy + innerR * Math.sin(toRad(startDeg));
+
+  return [
+    `M ${x1.toFixed(2)} ${y1.toFixed(2)}`,
+    `A ${outerR} ${outerR} 0 0 1 ${x2.toFixed(2)} ${y2.toFixed(2)}`,
+    `L ${x3.toFixed(2)} ${y3.toFixed(2)}`,
+    `A ${innerR} ${innerR} 0 0 0 ${x4.toFixed(2)} ${y4.toFixed(2)}`,
+    "Z",
+  ].join(" ");
+}
+
+const OUTER_BEZEL_SECTORS = OUTER_ZONE_IDS.map((id, index) => {
+  const centerDeg = -67.5 + index * 45;
+  const rad = (centerDeg * Math.PI) / 180;
+  return {
+    id,
+    num: index + 1,
+    centerDeg,
+    path: describeArcSector(50, 50, 39.2, 49.4, centerDeg - 21, centerDeg + 21),
+    labelX: 50 + 44.3 * Math.cos(rad),
+    labelY: 50 + 44.3 * Math.sin(rad),
+    dotX: 50 + 38.8 * Math.cos(rad),
+    dotY: 50 + 38.8 * Math.sin(rad),
+  };
+});
 
 function matchesInputZone(
   noteZone: ZoneId,
@@ -211,6 +257,7 @@ type GameStatus =
 interface ActiveHold {
   noteId: string;
   zone: ZoneId;
+  inputZone: ZoneId;
   judgment: Judgment;
   offset: number;
 }
@@ -223,6 +270,7 @@ interface ActiveSlide {
   source: string;
   pointerId: number | null;
   reachedEnd: boolean;
+  reachedAt: number | null;
 }
 
 const INITIAL_JUDGMENTS: Record<Judgment, number> = {
@@ -286,11 +334,6 @@ export default function ArcadeStage({
   const touchApproachTime = Math.min(950, Math.round(approachTime * 0.72));
   const keyMap = KEY_MAPS[settings.keyPreset];
   const keyLabels = KEY_LABELS[settings.keyPreset];
-  const zones = OUTER_ZONE_IDS.map((id) => ({
-    id,
-    key: keyLabels[id],
-    ...SLIDE_ZONES[id],
-  }));
 
   const [clock] = useState(() => {
     const instance = new GameClock();
@@ -554,7 +597,13 @@ export default function ArcadeStage({
 
       if (!slide) return;
 
-      const endJudgment = calculateJudgment(endOffset);
+      // Maimai DX slides have a generous end-arrival window.
+      const effectiveEndOffset =
+        Math.abs(endOffset) <= 100
+          ? 0
+          : Math.sign(endOffset) * (Math.abs(endOffset) - 80);
+
+      const endJudgment = calculateJudgment(effectiveEndOffset);
 
       if (endJudgment === "miss") {
         activeSlidesRef.current.delete(noteId);
@@ -573,7 +622,12 @@ export default function ArcadeStage({
           ? slide.judgment
           : endJudgment;
 
-      registerHit(noteId, slide.endZone, finalJudgment, endOffset);
+      registerHit(
+        noteId,
+        slide.endZone,
+        finalJudgment,
+        effectiveEndOffset
+      );
       clock.playSlideSe();
       setLastJudgment(
         `SLIDE ${judgmentLabel(finalJudgment)}`
@@ -606,25 +660,30 @@ export default function ArcadeStage({
 
       setLastInput(zone);
 
-      // Keyboard Slide endpoint input.
-      if (source.startsWith("keyboard:")) {
-        for (const [noteId, slide] of activeSlidesRef.current) {
-          if (slide.endZone !== zone) continue;
-          if (slide.pointerId !== null) continue;
+      // Slide endpoint input (works for both keyboard and direct tap on endZone).
+      for (const [noteId, slide] of activeSlidesRef.current) {
+        if (slide.endZone !== zone) continue;
 
-          const note = SLIDE_NOTES.find(
-            (item) => item.id === noteId
-          );
+        const note = SLIDE_NOTES.find(
+          (item) => item.id === noteId
+        );
 
-          if (!note) continue;
+        if (!note) continue;
 
-          const endTime = note.time + note.duration;
-          const endOffset = chartTime - endTime;
+        const endTime = note.time + note.duration;
+        const endOffset = chartTime - endTime;
 
-          if (Math.abs(endOffset) <= JUDGMENT_WINDOW) {
-            completeSlide(noteId, endOffset);
-            return;
-          }
+        if (
+          endOffset >= -SLIDE_END_EARLY_WINDOW &&
+          endOffset <= SLIDE_END_LATE_WINDOW
+        ) {
+          completeSlide(noteId, endOffset);
+          return;
+        }
+
+        if (chartTime >= note.time) {
+          slide.reachedEnd = true;
+          slide.reachedAt = chartTime;
         }
       }
 
@@ -681,12 +740,13 @@ export default function ArcadeStage({
         return;
       }
 
-      // Hold: start holding, but do not score yet.
+      // Hold: start holding, remembering the actual inputZone used.
       if (note.type === "hold") {
         clock.playTapSe(Boolean(note.isBreak));
         activeHoldsRef.current.set(note.id, {
           noteId: note.id,
           zone: note.zone,
+          inputZone: zone,
           judgment,
           offset,
         });
@@ -722,6 +782,7 @@ export default function ArcadeStage({
               ? Number(pointerMatch[1])
               : null,
             reachedEnd: false,
+            reachedAt: null,
           });
         }
 
@@ -781,9 +842,12 @@ export default function ArcadeStage({
       const chartTime =
         clock.getTimeMs() - effectiveOffset;
 
-      // Releasing before the Hold end causes MISS.
+      // Check Hold releases with maimai-style tail forgiveness.
       for (const [noteId, hold] of activeHoldsRef.current) {
-        if (!matchesInputZone(hold.zone, zone, "hold")) continue;
+        if (hold.inputZone !== zone && hold.zone !== zone) continue;
+        if (isZonePressed(hold.inputZone) || isZonePressed(hold.zone)) {
+          continue;
+        }
 
         const note = HOLD_NOTES.find(
           (item) => item.id === noteId
@@ -793,15 +857,20 @@ export default function ArcadeStage({
 
         const holdEnd = note.time + note.duration;
 
-        if (chartTime < holdEnd) {
-          const earlyMs = holdEnd - chartTime;
-          if (earlyMs <= JUDGMENT_WINDOW) {
-            completeHold(noteId, -earlyMs);
+        if (chartTime >= holdEnd - HOLD_TAIL_FORGIVE_MS) {
+          completeHold(noteId);
+        } else {
+          const heldMs = Math.max(0, chartTime - note.time);
+          const heldRatio =
+            note.duration > 0 ? heldMs / note.duration : 1;
+
+          if (heldRatio >= 0.7) {
+            completeHold(noteId, -75);
+          } else if (heldRatio >= 0.45) {
+            completeHold(noteId, -120);
           } else {
             failHold(noteId);
           }
-        } else {
-          completeHold(noteId);
         }
       }
     },
@@ -1045,7 +1114,10 @@ export default function ArcadeStage({
         const holdEnd = note.time + note.duration;
 
         if (chartTime >= holdEnd) {
-          if (isZonePressed(hold.zone)) {
+          if (
+            isZonePressed(hold.inputZone) ||
+            isZonePressed(hold.zone)
+          ) {
             completeHold(noteId);
           } else {
             failHold(noteId);
@@ -1064,19 +1136,19 @@ export default function ArcadeStage({
         const slideEnd = note.time + note.duration;
         const endOffset = chartTime - slideEnd;
 
-        // Keyboard endpoint input is handled in recordHit.
-        // Touch endpoint is detected by pointer movement.
+        // If the gesture already reached the endpoint, complete it smoothly
+        // as soon as it enters the arrival window (no longer requires keeping
+        // the original finger held down).
         if (
-          slide.pointerId !== null &&
           slide.reachedEnd &&
-          endOffset >= -JUDGMENT_WINDOW &&
-          endOffset <= JUDGMENT_WINDOW
+          endOffset >= -40 &&
+          endOffset <= SLIDE_END_LATE_WINDOW
         ) {
-          completeSlide(noteId, endOffset);
+          completeSlide(noteId, 0);
           continue;
         }
 
-        if (endOffset > JUDGMENT_WINDOW) {
+        if (endOffset > SLIDE_END_LATE_WINDOW) {
           failSlide(noteId);
         }
       }
@@ -1131,40 +1203,32 @@ export default function ArcadeStage({
     };
   }, [clock]);
 
-  // Pointer input.
+  // Pointer input (supports both HTML buttons and SVG bezel arc segments).
   const handlePointerDown = (
-    event: PointerEvent<HTMLButtonElement>,
+    event: PointerEvent<Element>,
     zone: ZoneId
   ) => {
     event.preventDefault();
-    event.currentTarget.setPointerCapture(event.pointerId);
+    event.stopPropagation();
+    if ("setPointerCapture" in event.currentTarget) {
+      event.currentTarget.setPointerCapture(event.pointerId);
+    }
 
     pressZone(zone, `pointer:${event.pointerId}`);
   };
 
   const handlePointerUp = (
-    event: PointerEvent<HTMLButtonElement>,
+    event: PointerEvent<Element>,
     zone: ZoneId
   ) => {
     event.preventDefault();
+    event.stopPropagation();
 
     releaseZone(zone, `pointer:${event.pointerId}`);
-
-    // A Slide must reach its endpoint before the finger is released.
-    for (const [noteId, slide] of activeSlidesRef.current) {
-      if (slide.pointerId !== event.pointerId) continue;
-
-      if (slide.reachedEnd) {
-        // Keep the completed gesture alive until its timing window.
-        slide.pointerId = null;
-        slide.source = "pointer-completed";
-      } else {
-        failSlide(noteId);
-      }
-    }
   };
 
-  // Check if a pointer at arena percentage coordinates hits any Touch note.
+  // Check if a pointer at arena percentage coordinates hits any Touch note
+  // or completes an active Slide endpoint.
   const triggerTouchAtPoint = (point: { x: number; y: number }) => {
     if (statusRef.current !== "playing") return;
 
@@ -1192,6 +1256,27 @@ export default function ArcadeStage({
         Boolean(note.isFirework)
       );
     }
+
+    // Any finger wiping over an active Slide's endpoint completes it.
+    for (const [noteId, slide] of activeSlidesRef.current) {
+      if (!isPointNearZone(point, slide.endZone, 19)) continue;
+
+      const note = SLIDE_NOTES.find((item) => item.id === noteId);
+      if (!note) continue;
+
+      const slideEnd = note.time + note.duration;
+      const endOffset = chartTime - slideEnd;
+
+      slide.reachedEnd = true;
+      slide.reachedAt = chartTime;
+
+      if (
+        endOffset >= -SLIDE_END_EARLY_WINDOW &&
+        endOffset <= SLIDE_END_LATE_WINDOW
+      ) {
+        completeSlide(noteId, endOffset);
+      }
+    }
   };
 
   // Allow direct tapping on any Touch zone (A/B/C/D/E) anywhere on the arena.
@@ -1211,7 +1296,7 @@ export default function ArcadeStage({
     });
   };
 
-  // Track captured pointer movement across the entire arena.
+  // Track pointer movement across the entire arena.
   const handleArenaPointerMove = (
     event: PointerEvent<HTMLDivElement>
   ) => {
@@ -1230,14 +1315,6 @@ export default function ArcadeStage({
 
     if (event.buttons > 0 || event.pointerType === "touch") {
       triggerTouchAtPoint(point);
-    }
-
-    for (const slide of activeSlidesRef.current.values()) {
-      if (slide.pointerId !== event.pointerId) continue;
-
-      if (isPointNearZone(point, slide.endZone, 17)) {
-        slide.reachedEnd = true;
-      }
     }
   };
 
@@ -1280,10 +1357,10 @@ export default function ArcadeStage({
         ref={fieldRef}
         onContextMenu={(event) => event.preventDefault()}
         style={{ WebkitTouchCallout: "none" }}
-        className={`relative flex touch-none select-none items-center justify-center overflow-hidden border border-white/10 bg-[#0B1929] ${
+        className={`relative flex touch-none select-none flex-col items-center overflow-hidden border border-white/10 bg-[#050A14] ${
           isFullscreen
-            ? "h-screen w-screen rounded-none p-3"
-            : "min-h-[580px] rounded-3xl p-4 md:min-h-[760px] md:p-6"
+            ? "h-screen w-screen justify-end gap-3 rounded-none px-4 pb-5 pt-[20vh]"
+            : "min-h-[600px] justify-center rounded-3xl p-4 md:min-h-[760px] md:p-6"
         }`}
       >
         {coverUrl && (
@@ -1296,73 +1373,137 @@ export default function ArcadeStage({
             className="pointer-events-none absolute inset-0 h-full w-full object-cover blur-[2px] transition-opacity"
           />
         )}
-        <div className="pointer-events-none absolute inset-0 bg-[radial-gradient(circle_at_center,rgba(16,185,220,0.16),transparent_58%)]" />
+        <div className="pointer-events-none absolute inset-0 bg-[radial-gradient(circle_at_center,rgba(56,189,248,0.12),transparent_60%)]" />
 
-        {/* Whiteboard quick controls (always reachable in fullscreen) */}
-        <div className="absolute right-4 top-4 z-50 flex items-center gap-2">
-          {isFullscreen && status === "idle" && (
-            <button
-              type="button"
-              onClick={startCountdown}
-              className="rounded-xl bg-cyan-400 px-4 py-2.5 text-sm font-black text-[#07111F] shadow-lg transition hover:bg-cyan-300"
-            >
-              START
-            </button>
-          )}
-          {isFullscreen && status === "playing" && (
-            <button
-              type="button"
-              onClick={pauseGame}
-              className="rounded-xl border border-yellow-400/50 bg-[#07111F]/80 px-4 py-2.5 text-sm font-bold text-yellow-300 backdrop-blur-md transition hover:bg-yellow-400/20"
-            >
-              PAUSE
-            </button>
-          )}
-          {isFullscreen && status === "paused" && (
-            <button
-              type="button"
-              onClick={() => void resumeGame()}
-              className="rounded-xl bg-cyan-400 px-4 py-2.5 text-sm font-black text-[#07111F] shadow-lg transition hover:bg-cyan-300"
-            >
-              RESUME
-            </button>
-          )}
-          {isFullscreen && (status === "paused" || status === "finished") && (
-            <button
-              type="button"
-              onClick={startCountdown}
-              className="rounded-xl border border-white/20 bg-[#07111F]/80 px-4 py-2.5 text-sm font-bold text-white backdrop-blur-md transition hover:bg-white/15"
-            >
-              RESTART
-            </button>
-          )}
-          <button
-            type="button"
-            onClick={() => void toggleFullscreen()}
-            className="rounded-xl border border-cyan-400/40 bg-[#07111F]/80 px-3.5 py-2 text-xs font-bold text-cyan-200 backdrop-blur-md transition hover:bg-cyan-400/20"
-          >
-            {isFullscreen ? "退出白板全屏" : "白板全屏"}
-          </button>
-        </div>
-
-        {/* Fullscreen HUD badge */}
-        {isFullscreen && (
-          <div className="pointer-events-none absolute left-5 top-5 z-50 rounded-2xl border border-white/15 bg-[#07111F]/80 px-4 py-3 backdrop-blur-md">
-            <p className="text-xs font-bold tracking-widest text-cyan-300">
-              {ACTIVE_CHART.title}
-            </p>
-            <div className="mt-1 flex items-baseline gap-3">
-              <span className="text-2xl font-black tabular-nums text-amber-300">
-                {achievementText}%
-              </span>
-              <span
-                className={`rounded-md border px-2 py-0.5 text-sm font-black ${rankBadgeStyle(
-                  rank
-                )}`}
-              >
-                {rank}
-              </span>
+        {/* Fullscreen top cabinet score screen (directly above the chart playfield) */}
+        {isFullscreen ? (
+          <div className="relative z-50 flex w-full max-w-[1440px] flex-wrap items-center justify-between gap-4 rounded-2xl border border-cyan-400/35 bg-[#07111F]/92 px-6 py-4 shadow-[0_0_32px_rgba(0,0,0,0.7)] backdrop-blur-md">
+            <div className="min-w-[200px]">
+              <p className="truncate text-base font-black tracking-wide text-white md:text-lg">
+                {ACTIVE_CHART.title}
+              </p>
+              <p className="truncate text-xs font-semibold text-cyan-300/80">
+                {subtitle || ACTIVE_CHART.artist}
+              </p>
             </div>
+
+            <div className="flex flex-wrap items-center gap-6">
+              <div className="flex items-baseline gap-3">
+                <span className="text-3xl font-black tabular-nums text-amber-300 md:text-4xl">
+                  {achievementText}%
+                </span>
+                <span
+                  className={`rounded-lg border px-2.5 py-1 text-base font-black md:text-lg ${rankBadgeStyle(
+                    rank
+                  )}`}
+                >
+                  {rank}
+                </span>
+              </div>
+
+              <div className="hidden items-center gap-4 border-l border-white/15 pl-5 text-sm sm:flex">
+                <div className="text-center">
+                  <p className="text-[11px] font-bold text-slate-400">COMBO</p>
+                  <p className="text-base font-black tabular-nums text-white">
+                    {combo}
+                    <span className="text-xs font-normal text-slate-400">
+                      /{maxCombo}
+                    </span>
+                  </p>
+                </div>
+                <div className="text-center">
+                  <p className="text-[11px] font-bold text-amber-300">C-PERF</p>
+                  <p className="text-base font-bold tabular-nums text-white">
+                    {judgments["critical-perfect"]}
+                  </p>
+                </div>
+                <div className="text-center">
+                  <p className="text-[11px] font-bold text-orange-300">PERF</p>
+                  <p className="text-base font-bold tabular-nums text-white">
+                    {judgments.perfect}
+                  </p>
+                </div>
+                <div className="text-center">
+                  <p className="text-[11px] font-bold text-pink-300">GREAT</p>
+                  <p className="text-base font-bold tabular-nums text-white">
+                    {judgments.great}
+                  </p>
+                </div>
+                <div className="text-center">
+                  <p className="text-[11px] font-bold text-emerald-300">GOOD</p>
+                  <p className="text-base font-bold tabular-nums text-white">
+                    {judgments.good}
+                  </p>
+                </div>
+                <div className="text-center">
+                  <p className="text-[11px] font-bold text-slate-400">MISS</p>
+                  <p className="text-base font-bold tabular-nums text-white">
+                    {judgments.miss}
+                  </p>
+                </div>
+                <div className="border-l border-white/15 pl-4 text-xs font-bold">
+                  <span className="text-sky-300">F {fastCount}</span>
+                  <span className="mx-1.5 text-slate-600">/</span>
+                  <span className="text-rose-300">L {lateCount}</span>
+                </div>
+              </div>
+            </div>
+
+            <div className="flex items-center gap-2.5">
+              {status === "idle" && (
+                <button
+                  type="button"
+                  onClick={startCountdown}
+                  className="rounded-xl bg-cyan-400 px-5 py-2.5 text-sm font-black text-[#07111F] transition hover:bg-cyan-300"
+                >
+                  START
+                </button>
+              )}
+              {status === "playing" && (
+                <button
+                  type="button"
+                  onClick={pauseGame}
+                  className="rounded-xl border border-yellow-400/50 bg-yellow-400/15 px-4 py-2.5 text-sm font-bold text-yellow-300 transition hover:bg-yellow-400/25"
+                >
+                  PAUSE
+                </button>
+              )}
+              {status === "paused" && (
+                <button
+                  type="button"
+                  onClick={() => void resumeGame()}
+                  className="rounded-xl bg-cyan-400 px-5 py-2.5 text-sm font-black text-[#07111F] transition hover:bg-cyan-300"
+                >
+                  RESUME
+                </button>
+              )}
+              {(status === "paused" || status === "finished") && (
+                <button
+                  type="button"
+                  onClick={startCountdown}
+                  className="rounded-xl border border-white/20 bg-white/10 px-4 py-2.5 text-sm font-bold text-white transition hover:bg-white/20"
+                >
+                  RESTART
+                </button>
+              )}
+              <button
+                type="button"
+                onClick={() => void toggleFullscreen()}
+                className="rounded-xl border border-cyan-400/40 bg-cyan-400/15 px-4 py-2.5 text-sm font-bold text-cyan-200 transition hover:bg-cyan-400/25"
+              >
+                退出全屏
+              </button>
+            </div>
+          </div>
+        ) : (
+          <div className="absolute right-4 top-4 z-50">
+            <button
+              type="button"
+              onClick={() => void toggleFullscreen()}
+              className="rounded-xl border border-cyan-400/40 bg-[#07111F]/80 px-3.5 py-2 text-xs font-bold text-cyan-200 backdrop-blur-md transition hover:bg-cyan-400/20"
+            >
+              白板全屏
+            </button>
           </div>
         )}
 
@@ -1374,15 +1515,91 @@ export default function ArcadeStage({
           style={{ WebkitTouchCallout: "none" }}
           className={`relative aspect-square touch-none select-none ${
             isFullscreen
-              ? "h-[min(92vh,92vw)] w-[min(92vh,92vw)]"
+              ? "h-[min(62vh,88vw)] w-[min(62vh,88vw)]"
               : "w-full max-w-[740px]"
           }`}
         >
-          <div className="absolute inset-[8%] rounded-full border border-cyan-400/25 shadow-[0_0_60px_rgba(34,211,238,0.06)]" />
+          {/* AstroDX / maimai DX circular screen & crisp judgment ring */}
+          <div className="pointer-events-none absolute inset-[11%] rounded-full border-[2.5px] border-white/75 bg-[#040914]/85 shadow-[0_0_48px_rgba(56,189,248,0.16),inset_0_0_40px_rgba(0,0,0,0.75)]" />
+          <div className="pointer-events-none absolute inset-[29%] rounded-full border border-white/10" />
 
-          <div className="absolute inset-[17%] rounded-full border border-cyan-300/15" />
+          {/* 8 curved arcade bezel buttons around the outside of the judgment ring */}
+          <svg
+            viewBox="0 0 100 100"
+            className="absolute inset-0 z-20 h-full w-full overflow-visible"
+          >
+            {OUTER_BEZEL_SECTORS.map((sector) => {
+              const active = activeZones.includes(sector.id);
+              const keyText = keyLabels[sector.id];
 
-          <div className="absolute inset-[3%] rounded-full border border-dashed border-white/10" />
+              return (
+                <g
+                  key={sector.id}
+                  role="button"
+                  aria-label={`${sector.id} button`}
+                  onPointerDown={(event) =>
+                    handlePointerDown(event, sector.id)
+                  }
+                  onPointerUp={(event) =>
+                    handlePointerUp(event, sector.id)
+                  }
+                  onPointerCancel={(event) =>
+                    handlePointerUp(event, sector.id)
+                  }
+                  className="cursor-pointer touch-none"
+                >
+                  <path
+                    d={sector.path}
+                    fill={
+                      active
+                        ? "rgba(34, 211, 238, 0.85)"
+                        : "rgba(30, 38, 54, 0.88)"
+                    }
+                    stroke={
+                      active
+                        ? "rgba(255, 255, 255, 0.95)"
+                        : "rgba(148, 163, 184, 0.35)"
+                    }
+                    strokeWidth={active ? "0.7" : "0.45"}
+                    className="transition-colors duration-75"
+                  />
+                  {/* Sensor dot directly on the judgment ring (AstroDX preview style) */}
+                  <circle
+                    cx={sector.dotX}
+                    cy={sector.dotY}
+                    r={active ? "1.6" : "1.15"}
+                    fill={active ? "#ffffff" : "#e2e8f0"}
+                    className="pointer-events-none"
+                  />
+                  {/* Button number & key label on the outer bezel */}
+                  <text
+                    x={sector.labelX}
+                    y={sector.labelY - 0.6}
+                    textAnchor="middle"
+                    dominantBaseline="central"
+                    fill={active ? "#07111F" : "#e2e8f0"}
+                    fontSize="3.4"
+                    fontWeight="900"
+                    className="pointer-events-none select-none"
+                  >
+                    {sector.num}
+                  </text>
+                  <text
+                    x={sector.labelX}
+                    y={sector.labelY + 2.6}
+                    textAnchor="middle"
+                    dominantBaseline="central"
+                    fill={active ? "#07111F" : "rgba(148,163,184,0.85)"}
+                    fontSize="2.1"
+                    fontWeight="700"
+                    className="pointer-events-none select-none"
+                  >
+                    {keyText}
+                  </text>
+                </g>
+              );
+            })}
+          </svg>
 
           {/* Moving Tap, Hold, Slide and inward-closing Touch notes */}
           {displayNotes.map((note) => {
@@ -1808,8 +2025,8 @@ export default function ArcadeStage({
             );
           })}
 
-          {/* Center C / Live maimai DX Combo & Achievement HUD */}
-          <div className="absolute left-1/2 top-1/2 z-20 flex h-[29%] w-[29%] -translate-x-1/2 -translate-y-1/2 items-center justify-center">
+          {/* Center C / Clean translucent Combo & Judgment HUD (AstroDX style) */}
+          <div className="absolute left-1/2 top-1/2 z-20 flex h-[24%] w-[24%] -translate-x-1/2 -translate-y-1/2 items-center justify-center">
             <button
               type="button"
               aria-label="Center C zone"
@@ -1822,27 +2039,30 @@ export default function ArcadeStage({
               onPointerCancel={(event) =>
                 handlePointerUp(event, "C")
               }
-              className={`flex h-full w-full touch-none flex-col items-center justify-center rounded-full border-2 transition-all duration-75 ${
+              className={`flex h-full w-full touch-none flex-col items-center justify-center rounded-full border transition-all duration-75 ${
                 activeZones.includes("C")
-                  ? "scale-95 border-white bg-cyan-300 text-[#07111F] shadow-[0_0_45px_rgba(34,211,238,0.9)]"
-                  : "border-cyan-400/50 bg-[#0D2235]/95 text-cyan-200 shadow-[0_0_30px_rgba(34,211,238,0.16)]"
+                  ? "scale-95 border-cyan-200 bg-cyan-300/35 text-white shadow-[0_0_35px_rgba(34,211,238,0.75)]"
+                  : status === "playing"
+                    ? "border-white/15 bg-transparent text-white/90"
+                    : "border-cyan-400/35 bg-[#0A1628]/70 text-cyan-200"
               }`}
             >
               {status === "playing" ? (
                 <>
-                  <span className="text-[9px] font-bold tracking-[0.2em] text-cyan-300/80">
-                    COMBO
-                  </span>
-                  <span className="text-3xl font-black leading-none text-white tabular-nums md:text-4xl">
-                    {combo}
-                  </span>
-                  <span className="mt-1 text-[10px] font-extrabold tabular-nums text-amber-300 md:text-xs">
-                    {achievementText}%
-                  </span>
+                  {combo > 0 && (
+                    <>
+                      <span className="text-[9px] font-bold tracking-[0.22em] text-cyan-300/80">
+                        COMBO
+                      </span>
+                      <span className="text-3xl font-black leading-none text-white tabular-nums drop-shadow-[0_2px_10px_rgba(0,0,0,0.85)] md:text-5xl">
+                        {combo}
+                      </span>
+                    </>
+                  )}
                   {centerFeedback && (
                     <span
                       key={centerFeedback.seq}
-                      className={`mt-0.5 text-[9px] font-black tracking-wider ${judgmentColorClass(
+                      className={`mt-1 text-[10px] font-black tracking-wider md:text-xs ${judgmentColorClass(
                         centerFeedback.judgment
                       )}`}
                     >
@@ -1857,56 +2077,17 @@ export default function ArcadeStage({
                 </>
               ) : (
                 <>
-                  <span className="text-3xl font-black md:text-5xl">
+                  <span className="text-2xl font-black md:text-4xl">
                     C
                   </span>
 
-                  <span className="mt-1 text-[9px] font-bold tracking-widest md:text-xs">
+                  <span className="mt-1 text-[9px] font-bold tracking-widest opacity-70 md:text-xs">
                     {keyLabels.C}
                   </span>
                 </>
               )}
             </button>
           </div>
-
-          {/* Eight directions */}
-          {zones.map((zone) => {
-            const active = activeZones.includes(zone.id);
-
-            return (
-              <button
-                key={zone.id}
-                type="button"
-                aria-label={`${zone.id} zone`}
-                onPointerDown={(event) =>
-                  handlePointerDown(event, zone.id)
-                }
-                onPointerUp={(event) =>
-                  handlePointerUp(event, zone.id)
-                }
-                onPointerCancel={(event) =>
-                  handlePointerUp(event, zone.id)
-                }
-                style={{
-                  left: `${zone.x}%`,
-                  top: `${zone.y}%`,
-                }}
-                className={`absolute z-20 flex h-[22.5%] w-[22.5%] -translate-x-1/2 -translate-y-1/2 touch-none select-none flex-col items-center justify-center rounded-full border-[3px] transition-all duration-75 ${
-                  active
-                    ? "scale-92 border-white bg-cyan-300 text-[#07111F] shadow-[0_0_48px_rgba(34,211,238,0.95)]"
-                    : "border-cyan-400/60 bg-[#102B40]/90 text-cyan-100 shadow-[0_0_26px_rgba(34,211,238,0.18)] hover:border-cyan-300"
-                }`}
-              >
-                <span className="text-2xl font-black md:text-4xl">
-                  {zone.id}
-                </span>
-
-                <span className="mt-1 text-xs font-bold tracking-widest opacity-75 md:text-sm">
-                  {zone.key}
-                </span>
-              </button>
-            );
-          })}
 
           {/* Countdown / game overlay */}
           {(status === "idle" ||

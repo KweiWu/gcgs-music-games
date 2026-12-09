@@ -1,5 +1,5 @@
 import Link from "next/link";
-import ArcadeStage from "@/components/arcade/arcade-stage";
+import ArcadePlayer from "@/components/arcade/arcade-player";
 
 export default function ArcadePage() {
   return (
@@ -32,19 +32,19 @@ export default function ArcadePage() {
             </h1>
 
             <p className="mt-2 text-sm text-slate-400">
-              八方向输入测试 · Touch & Keyboard
+              八方向环形判定 · Tap / Each / Break / Hold / Slide
             </p>
           </div>
 
-          <span className="rounded-full border border-cyan-400/30 bg-cyan-400/10 px-4 py-2 text-xs font-bold tracking-wider text-cyan-300">
-            PHASE 01 · INPUT TEST
+          <span className="rounded-full border border-pink-400/30 bg-pink-400/10 px-4 py-2 text-xs font-bold tracking-wider text-pink-300">
+            MAIMAI DX · PLAYABLE BUILD
           </span>
         </div>
 
-        <ArcadeStage />
+        <ArcadePlayer />
 
         <p className="mt-6 text-center text-xs leading-6 text-slate-500">
-          当前为输入测试版本。原创测试谱面、音乐时钟、音符下落与判定系统将在后续阶段加入。
+          支持键盘与触屏输入，以及本地导入 AstroDX / Simai 谱面（maidata.txt + track.mp3 + bg.jpg）。
         </p>
       </div>
     </main>

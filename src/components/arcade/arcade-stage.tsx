@@ -5,7 +5,6 @@ import {
   Fragment,
   useCallback,
   useEffect,
-  useMemo,
   useRef,
   useState,
 } from "react";
@@ -13,65 +12,194 @@ import {
 import type { PointerEvent } from "react";
 
 import type {
+  Chart,
   Judgment,
+  MaimaiRank,
   ZoneId,
 } from "@/lib/arcade/types";
 
 import { TEST_CHART } from "@/lib/arcade/chart/test-chart";
 import { GameClock } from "@/lib/arcade/engine/game-clock";
-import { calculateJudgment } from "@/lib/arcade/engine/judgment-engine";
 import {
-  getNearestSlideZone,
+  calculateJudgment,
+  calculateMaimaiAchievement,
+  getEachNoteIds,
+  getMaimaiRank,
+  getTimingBias,
+  type TimingBias,
+} from "@/lib/arcade/engine/judgment-engine";
+import {
   getSlidePath,
   getSlideProgress,
+  getSlideSamplePoints,
+  isPointNearZone,
+  SLIDE_ZONES,
 } from "@/lib/arcade/engine/slide-engine";
 
-const ZONES: {
-  id: ZoneId;
-  key: string;
-  x: number;
-  y: number;
-}[] = [
-  { id: "A1", key: "Q", x: 50, y: 8 },
-  { id: "A2", key: "W", x: 80, y: 20 },
-  { id: "A3", key: "E", x: 92, y: 50 },
-  { id: "A4", key: "R", x: 80, y: 80 },
-  { id: "A5", key: "U", x: 50, y: 92 },
-  { id: "A6", key: "I", x: 20, y: 80 },
-  { id: "A7", key: "O", x: 8, y: 50 },
-  { id: "A8", key: "P", x: 20, y: 20 },
-];
+export type KeyPreset = "ring" | "rows";
 
-const KEY_MAP: Record<string, ZoneId> = {
-  q: "A1",
-  w: "A2",
-  e: "A3",
-  r: "A4",
-  u: "A5",
-  i: "A6",
-  o: "A7",
-  p: "A8",
-  " ": "C",
+export interface ArcadeSettings {
+  noteSpeed: number;
+  audioOffsetMs: number;
+  bgDim: number;
+  keyPreset: KeyPreset;
+}
+
+export const DEFAULT_ARCADE_SETTINGS: ArcadeSettings = {
+  noteSpeed: 5.0,
+  audioOffsetMs: 0,
+  bgDim: 0.75,
+  keyPreset: "ring",
 };
 
-const TAP_NOTES = TEST_CHART.notes.filter(
-  (note) => note.type === "tap"
-);
+const OUTER_ZONE_IDS: ZoneId[] = [
+  "A1",
+  "A2",
+  "A3",
+  "A4",
+  "A5",
+  "A6",
+  "A7",
+  "A8",
+];
 
-const HOLD_NOTES = TEST_CHART.notes.filter(
-  (note) => note.type === "hold"
-);
+const KEY_LABELS: Record<KeyPreset, Record<string, string>> = {
+  ring: {
+    A1: "E",
+    A2: "D",
+    A3: "C",
+    A4: "X",
+    A5: "Z",
+    A6: "A",
+    A7: "Q",
+    A8: "W",
+    C: "SPACE / S",
+  },
+  rows: {
+    A1: "Q",
+    A2: "W",
+    A3: "E",
+    A4: "R",
+    A5: "U",
+    A6: "I",
+    A7: "O",
+    A8: "P",
+    C: "SPACE",
+  },
+};
 
-const SLIDE_NOTES = TEST_CHART.notes.filter(
-  (note) => note.type === "slide"
-);
+const KEY_MAPS: Record<KeyPreset, Record<string, ZoneId>> = {
+  ring: {
+    e: "A1",
+    d: "A2",
+    c: "A3",
+    x: "A4",
+    z: "A5",
+    a: "A6",
+    q: "A7",
+    w: "A8",
+    s: "C",
+    " ": "C",
+  },
+  rows: {
+    q: "A1",
+    w: "A2",
+    e: "A3",
+    r: "A4",
+    u: "A5",
+    i: "A6",
+    o: "A7",
+    p: "A8",
+    " ": "C",
+  },
+};
 
-const PLAYABLE_NOTES = TEST_CHART.notes;
-const TOTAL_NOTES = PLAYABLE_NOTES.length;
-
-const APPROACH_TIME = 1800;
-const BEAT_MS = 60000 / TEST_CHART.bpm;
 const JUDGMENT_WINDOW = 150;
+
+function matchesInputZone(
+  noteZone: ZoneId,
+  inputZone: ZoneId,
+  noteType: string
+): boolean {
+  if (noteZone === inputZone) return true;
+
+  // Keyboard / outer button presses also cover inner B/D/E Touch sensors
+  // in the same numbered sector so Touch-heavy charts stay playable.
+  if (
+    (noteType === "touch" || noteType === "hold") &&
+    inputZone.startsWith("A") &&
+    noteZone.length === 2 &&
+    noteZone[1] === inputZone[1]
+  ) {
+    return true;
+  }
+
+  return false;
+}
+
+function buildChartData(chart: Chart) {
+  const notes = chart.notes;
+
+  return {
+    chart,
+    tapNotes: notes.filter((note) => note.type === "tap"),
+    holdNotes: notes.filter((note) => note.type === "hold"),
+    slideNotes: notes.filter((note) => note.type === "slide"),
+    touchNotes: notes.filter((note) => note.type === "touch"),
+    notes,
+    total: notes.length,
+    eachIds: getEachNoteIds(notes),
+    beatMs: 60000 / (chart.bpm || 120),
+    lastNoteEnd: notes.reduce(
+      (max, note) => Math.max(max, note.time + note.duration),
+      0
+    ),
+  };
+}
+
+export interface ArcadeStageProps {
+  chart?: Chart;
+  audioBuffer?: AudioBuffer | null;
+  coverUrl?: string | null;
+  subtitle?: string;
+  settings?: ArcadeSettings;
+}
+
+interface HitEffect {
+  id: string;
+  zone: ZoneId;
+  judgment: Judgment;
+  bias: TimingBias;
+  isFirework?: boolean;
+}
+
+function judgmentColorClass(judgment: Judgment) {
+  switch (judgment) {
+    case "critical-perfect":
+      return "text-amber-300 drop-shadow-[0_0_10px_rgba(252,211,77,0.8)]";
+    case "perfect":
+      return "text-orange-300 drop-shadow-[0_0_10px_rgba(253,186,116,0.75)]";
+    case "great":
+      return "text-pink-300 drop-shadow-[0_0_10px_rgba(244,114,182,0.7)]";
+    case "good":
+      return "text-emerald-300";
+    default:
+      return "text-slate-400";
+  }
+}
+
+function rankBadgeStyle(rank: MaimaiRank) {
+  if (rank === "SSS+" || rank === "SSS") {
+    return "border-amber-300/60 bg-gradient-to-r from-amber-400/25 via-pink-400/20 to-cyan-400/25 text-amber-200 shadow-[0_0_24px_rgba(251,191,36,0.3)]";
+  }
+  if (rank === "SS+" || rank === "SS" || rank === "S+" || rank === "S") {
+    return "border-amber-400/50 bg-amber-400/15 text-amber-300";
+  }
+  if (rank === "AAA" || rank === "AA" || rank === "A") {
+    return "border-pink-400/40 bg-pink-400/15 text-pink-300";
+  }
+  return "border-slate-500/40 bg-slate-500/15 text-slate-300";
+}
 
 type GameStatus =
   | "idle"
@@ -128,12 +256,52 @@ function judgmentLabel(judgment: Judgment) {
   }
 }
 
-export default function ArcadeStage() {
-  const clock = useMemo(() => new GameClock(), []);
+/**
+ * The stage is keyed by chart in its parent, so the chart, audio and all
+ * derived data are fixed for the lifetime of one instance.
+ */
+export default function ArcadeStage({
+  chart = TEST_CHART,
+  audioBuffer = null,
+  coverUrl = null,
+  subtitle,
+  settings = DEFAULT_ARCADE_SETTINGS,
+}: ArcadeStageProps = {}) {
+  const [chartData] = useState(() => buildChartData(chart));
+  const {
+    chart: ACTIVE_CHART,
+    tapNotes: TAP_NOTES,
+    holdNotes: HOLD_NOTES,
+    slideNotes: SLIDE_NOTES,
+    touchNotes: TOUCH_NOTES,
+    notes: PLAYABLE_NOTES,
+    total: TOTAL_NOTES,
+    eachIds: EACH_NOTE_IDS,
+    beatMs: BEAT_MS,
+    lastNoteEnd: LAST_NOTE_END,
+  } = chartData;
+
+  const effectiveOffset = ACTIVE_CHART.offset + settings.audioOffsetMs;
+  const approachTime = Math.max(350, Math.round(6000 / settings.noteSpeed));
+  const touchApproachTime = Math.min(950, Math.round(approachTime * 0.72));
+  const keyMap = KEY_MAPS[settings.keyPreset];
+  const keyLabels = KEY_LABELS[settings.keyPreset];
+  const zones = OUTER_ZONE_IDS.map((id) => ({
+    id,
+    key: keyLabels[id],
+    ...SLIDE_ZONES[id],
+  }));
+
+  const [clock] = useState(() => {
+    const instance = new GameClock();
+    instance.setAudioBuffer(audioBuffer);
+    instance.setAudioStartMs(chart.audioStartMs ?? 0);
+    return instance;
+  });
 
   const [status, setStatus] = useState<GameStatus>("idle");
   const [countdown, setCountdown] = useState(3);
-  const [frameTime, setFrameTime] = useState(-TEST_CHART.offset);
+  const [frameTime, setFrameTime] = useState(-ACTIVE_CHART.offset);
 
   const [activeZones, setActiveZones] = useState<ZoneId[]>([]);
   const [hitCount, setHitCount] = useState(0);
@@ -144,6 +312,15 @@ export default function ArcadeStage() {
 
   const [judgments, setJudgments] =
     useState<Record<Judgment, number>>(INITIAL_JUDGMENTS);
+  const [achievement, setAchievement] = useState(0);
+  const [fastCount, setFastCount] = useState(0);
+  const [lateCount, setLateCount] = useState(0);
+  const [hitEffects, setHitEffects] = useState<HitEffect[]>([]);
+  const [centerFeedback, setCenterFeedback] = useState<{
+    judgment: Judgment;
+    bias: TimingBias;
+    seq: number;
+  } | null>(null);
 
   const [lastJudgment, setLastJudgment] = useState("READY");
   const [lastInput, setLastInput] = useState("NONE");
@@ -152,6 +329,8 @@ export default function ArcadeStage() {
   const statusRef = useRef<GameStatus>("idle");
 
   const judgedNotesRef = useRef(new Set<string>());
+  const judgedResultsRef = useRef(new Map<string, Judgment>());
+  const feedbackSeqRef = useRef(0);
 
   const activeHoldsRef = useRef(
     new Map<string, ActiveHold>()
@@ -188,45 +367,115 @@ export default function ArcadeStage() {
     setActiveZones([]);
   }, []);
 
+  // Spawn a short-lived visual hit effect and update center HUD feedback.
+  const spawnHitFeedback = useCallback(
+    (
+      zone: ZoneId,
+      judgment: Judgment,
+      bias: TimingBias,
+      isFirework = false
+    ) => {
+      feedbackSeqRef.current += 1;
+      const seq = feedbackSeqRef.current;
+      const effectId = `${zone}-${seq}`;
+
+      setCenterFeedback({ judgment, bias, seq });
+      setHitEffects((prev) => [
+        ...prev.slice(-7),
+        { id: effectId, zone, judgment, bias, isFirework },
+      ]);
+
+      window.setTimeout(() => {
+        setHitEffects((prev) =>
+          prev.filter((item) => item.id !== effectId)
+        );
+      }, isFirework ? 520 : 420);
+    },
+    []
+  );
+
   // Register a successful note.
-  const registerHit = useCallback((judgment: Judgment) => {
-    setHitCount((value) => value + 1);
-    setJudgedCount((value) => value + 1);
+  const registerHit = useCallback(
+    (
+      noteId: string,
+      zone: ZoneId,
+      judgment: Judgment,
+      offsetMs: number,
+      isFirework = false
+    ) => {
+      const bias = getTimingBias(offsetMs, judgment);
 
-    setJudgments((current) => ({
-      ...current,
-      [judgment]: current[judgment] + 1,
-    }));
+      judgedResultsRef.current.set(noteId, judgment);
+      setAchievement(
+        calculateMaimaiAchievement(
+          PLAYABLE_NOTES,
+          judgedResultsRef.current
+        )
+      );
 
-    setLastJudgment(judgmentLabel(judgment));
+      if (bias === "fast") {
+        setFastCount((value) => value + 1);
+      } else if (bias === "late") {
+        setLateCount((value) => value + 1);
+      }
 
-    comboRef.current += 1;
-    setCombo(comboRef.current);
+      setHitCount((value) => value + 1);
+      setJudgedCount((value) => value + 1);
 
-    setMaxCombo((current) =>
-      Math.max(current, comboRef.current)
-    );
-  }, []);
+      setJudgments((current) => ({
+        ...current,
+        [judgment]: current[judgment] + 1,
+      }));
+
+      setLastJudgment(
+        bias
+          ? `${judgmentLabel(judgment)} (${bias.toUpperCase()})`
+          : judgmentLabel(judgment)
+      );
+
+      spawnHitFeedback(zone, judgment, bias, isFirework);
+
+      comboRef.current += 1;
+      setCombo(comboRef.current);
+
+      setMaxCombo((current) =>
+        Math.max(current, comboRef.current)
+      );
+    },
+    [PLAYABLE_NOTES, spawnHitFeedback]
+  );
 
   // Register a miss.
-  const registerMiss = useCallback(() => {
-    setMissCount((value) => value + 1);
-    setJudgedCount((value) => value + 1);
+  const registerMiss = useCallback(
+    (noteId: string, zone: ZoneId) => {
+      judgedResultsRef.current.set(noteId, "miss");
+      setAchievement(
+        calculateMaimaiAchievement(
+          PLAYABLE_NOTES,
+          judgedResultsRef.current
+        )
+      );
 
-    setJudgments((current) => ({
-      ...current,
-      miss: current.miss + 1,
-    }));
+      setMissCount((value) => value + 1);
+      setJudgedCount((value) => value + 1);
 
-    setLastJudgment("MISS");
+      setJudgments((current) => ({
+        ...current,
+        miss: current.miss + 1,
+      }));
 
-    comboRef.current = 0;
-    setCombo(0);
-  }, []);
+      setLastJudgment("MISS");
+      spawnHitFeedback(zone, "miss", null);
+
+      comboRef.current = 0;
+      setCombo(0);
+    },
+    [PLAYABLE_NOTES, spawnHitFeedback]
+  );
 
   // Finish a Hold note successfully.
   const completeHold = useCallback(
-    (noteId: string) => {
+    (noteId: string, releaseOffset?: number) => {
       const hold = activeHoldsRef.current.get(noteId);
 
       if (!hold) return;
@@ -234,20 +483,35 @@ export default function ArcadeStage() {
       activeHoldsRef.current.delete(noteId);
       judgedNotesRef.current.add(noteId);
 
-      registerHit(hold.judgment);
+      if (typeof releaseOffset === "number") {
+        const releaseJudgment = calculateJudgment(releaseOffset);
+        if (releaseJudgment === "miss") {
+          registerMiss(noteId, hold.zone);
+          return;
+        }
+        const finalJudgment =
+          JUDGMENT_RANK[hold.judgment] <= JUDGMENT_RANK[releaseJudgment]
+            ? hold.judgment
+            : releaseJudgment;
+        registerHit(noteId, hold.zone, finalJudgment, releaseOffset);
+        return;
+      }
+
+      registerHit(noteId, hold.zone, hold.judgment, hold.offset);
     },
-    [registerHit]
+    [registerHit, registerMiss]
   );
 
   // Fail a Hold note.
   const failHold = useCallback(
     (noteId: string) => {
-      if (!activeHoldsRef.current.has(noteId)) return;
+      const hold = activeHoldsRef.current.get(noteId);
+      if (!hold) return;
 
       activeHoldsRef.current.delete(noteId);
       judgedNotesRef.current.add(noteId);
 
-      registerMiss();
+      registerMiss(noteId, hold.zone);
     },
     [registerMiss]
   );
@@ -264,7 +528,7 @@ export default function ArcadeStage() {
       if (endJudgment === "miss") {
         activeSlidesRef.current.delete(noteId);
         judgedNotesRef.current.add(noteId);
-        registerMiss();
+        registerMiss(noteId, slide.endZone);
         return;
       }
 
@@ -278,23 +542,25 @@ export default function ArcadeStage() {
           ? slide.judgment
           : endJudgment;
 
-      registerHit(finalJudgment);
+      registerHit(noteId, slide.endZone, finalJudgment, endOffset);
+      clock.playSlideSe();
       setLastJudgment(
         `SLIDE ${judgmentLabel(finalJudgment)}`
       );
     },
-    [registerHit, registerMiss]
+    [clock, registerHit, registerMiss]
   );
 
   // Fail a Slide note.
   const failSlide = useCallback(
     (noteId: string) => {
-      if (!activeSlidesRef.current.has(noteId)) return;
+      const slide = activeSlidesRef.current.get(noteId);
+      if (!slide) return;
 
       activeSlidesRef.current.delete(noteId);
       judgedNotesRef.current.add(noteId);
 
-      registerMiss();
+      registerMiss(noteId, slide.endZone);
     },
     [registerMiss]
   );
@@ -305,7 +571,7 @@ export default function ArcadeStage() {
       if (statusRef.current !== "playing") return;
 
       const chartTime =
-        clock.getTimeMs() - TEST_CHART.offset;
+        clock.getTimeMs() - effectiveOffset;
 
       setLastInput(zone);
 
@@ -334,23 +600,24 @@ export default function ArcadeStage() {
       const candidates = PLAYABLE_NOTES
         .filter(
           (note) =>
-            note.zone === zone &&
+            matchesInputZone(note.zone, zone, note.type) &&
             !judgedNotesRef.current.has(note.id) &&
             !activeHoldsRef.current.has(note.id) &&
             !activeSlidesRef.current.has(note.id)
         )
         .map((note) => ({
           note,
+          exact: note.zone === zone,
           offset: chartTime - note.time,
         }))
         .filter(
           (item) =>
             Math.abs(item.offset) <= JUDGMENT_WINDOW
         )
-        .sort(
-          (a, b) =>
-            Math.abs(a.offset) - Math.abs(b.offset)
-        );
+        .sort((a, b) => {
+          if (a.exact !== b.exact) return a.exact ? -1 : 1;
+          return Math.abs(a.offset) - Math.abs(b.offset);
+        });
 
       const candidate = candidates[0];
 
@@ -363,13 +630,29 @@ export default function ArcadeStage() {
 
       // Tap: judge immediately.
       if (note.type === "tap") {
+        clock.playTapSe(Boolean(note.isBreak));
         judgedNotesRef.current.add(note.id);
-        registerHit(judgment);
+        registerHit(note.id, note.zone, judgment, offset);
+        return;
+      }
+
+      // Touch: judge immediately with crystal/firework SE.
+      if (note.type === "touch") {
+        clock.playTouchSe(Boolean(note.isFirework));
+        judgedNotesRef.current.add(note.id);
+        registerHit(
+          note.id,
+          note.zone,
+          judgment,
+          offset,
+          Boolean(note.isFirework)
+        );
         return;
       }
 
       // Hold: start holding, but do not score yet.
       if (note.type === "hold") {
+        clock.playTapSe(Boolean(note.isBreak));
         activeHoldsRef.current.set(note.id, {
           noteId: note.id,
           zone: note.zone,
@@ -383,24 +666,45 @@ export default function ArcadeStage() {
 
       // Slide: register the start and track its input source.
       if (note.type === "slide" && note.endZone) {
+        clock.playTapSe(Boolean(note.isBreak));
+        clock.playSlideSe();
         const pointerMatch = source.match(/^pointer:(\d+)$/);
 
-        activeSlidesRef.current.set(note.id, {
-          noteId: note.id,
-          startZone: note.zone,
-          endZone: note.endZone,
-          judgment,
-          source,
-          pointerId: pointerMatch
-            ? Number(pointerMatch[1])
-            : null,
-          reachedEnd: false,
-        });
+        // One star can launch several slides (simai "1-5[4:1]*-3[4:1]").
+        const siblings = SLIDE_NOTES.filter(
+          (item) =>
+            item.zone === note.zone &&
+            Math.abs(item.time - note.time) <= 2 &&
+            item.endZone &&
+            !judgedNotesRef.current.has(item.id) &&
+            !activeSlidesRef.current.has(item.id)
+        );
+
+        for (const slideNote of siblings) {
+          activeSlidesRef.current.set(slideNote.id, {
+            noteId: slideNote.id,
+            startZone: slideNote.zone,
+            endZone: slideNote.endZone as ZoneId,
+            judgment,
+            source,
+            pointerId: pointerMatch
+              ? Number(pointerMatch[1])
+              : null,
+            reachedEnd: false,
+          });
+        }
 
         setLastJudgment("SLIDE START");
       }
     },
-    [clock, completeSlide, registerHit]
+    [
+      effectiveOffset,
+      PLAYABLE_NOTES,
+      SLIDE_NOTES,
+      clock,
+      completeSlide,
+      registerHit,
+    ]
   );
 
   // Pointer and keyboard input share this function.
@@ -444,11 +748,11 @@ export default function ArcadeStage() {
       if (isZonePressed(zone)) return;
 
       const chartTime =
-        clock.getTimeMs() - TEST_CHART.offset;
+        clock.getTimeMs() - effectiveOffset;
 
       // Releasing before the Hold end causes MISS.
       for (const [noteId, hold] of activeHoldsRef.current) {
-        if (hold.zone !== zone) continue;
+        if (!matchesInputZone(hold.zone, zone, "hold")) continue;
 
         const note = HOLD_NOTES.find(
           (item) => item.id === noteId
@@ -459,25 +763,38 @@ export default function ArcadeStage() {
         const holdEnd = note.time + note.duration;
 
         if (chartTime < holdEnd) {
-          failHold(noteId);
+          const earlyMs = holdEnd - chartTime;
+          if (earlyMs <= JUDGMENT_WINDOW) {
+            completeHold(noteId, -earlyMs);
+          } else {
+            failHold(noteId);
+          }
         } else {
           completeHold(noteId);
         }
       }
     },
-    [clock, completeHold, failHold, isZonePressed]
+    [
+      effectiveOffset,
+      HOLD_NOTES,
+      clock,
+      completeHold,
+      failHold,
+      isZonePressed,
+    ]
   );
 
   // Reset all gameplay data.
   const resetGameData = useCallback(() => {
     judgedNotesRef.current.clear();
+    judgedResultsRef.current.clear();
     activeHoldsRef.current.clear();
     activeSlidesRef.current.clear();
 
     comboRef.current = 0;
     nextBeatRef.current = 0;
 
-    setFrameTime(-TEST_CHART.offset);
+    setFrameTime(-effectiveOffset);
 
     setHitCount(0);
     setMissCount(0);
@@ -485,6 +802,11 @@ export default function ArcadeStage() {
 
     setCombo(0);
     setMaxCombo(0);
+    setAchievement(0);
+    setFastCount(0);
+    setLateCount(0);
+    setHitEffects([]);
+    setCenterFeedback(null);
 
     setJudgments({ ...INITIAL_JUDGMENTS });
 
@@ -494,7 +816,7 @@ export default function ArcadeStage() {
 
     clearPressedSources();
     clock.reset();
-  }, [clearPressedSources, clock]);
+  }, [effectiveOffset, clearPressedSources, clock]);
 
   // Start the actual audio clock.
   const beginPlayback = useCallback(async () => {
@@ -502,7 +824,7 @@ export default function ArcadeStage() {
       clock.reset();
       await clock.start();
 
-      setFrameTime(-TEST_CHART.offset);
+      setFrameTime(-effectiveOffset);
       setStatus("playing");
     } catch {
       setErrorMessage(
@@ -511,7 +833,7 @@ export default function ArcadeStage() {
 
       setStatus("idle");
     }
-  }, [clock]);
+  }, [effectiveOffset, clock]);
 
   // Three-second countdown.
   const startCountdown = useCallback(() => {
@@ -565,7 +887,7 @@ export default function ArcadeStage() {
   useEffect(() => {
     function handleKeyDown(event: KeyboardEvent) {
       const key = event.key.toLowerCase();
-      const zone = KEY_MAP[key];
+      const zone = keyMap[key];
 
       if (!zone || event.repeat) return;
 
@@ -575,7 +897,7 @@ export default function ArcadeStage() {
 
     function handleKeyUp(event: KeyboardEvent) {
       const key = event.key.toLowerCase();
-      const zone = KEY_MAP[key];
+      const zone = keyMap[key];
 
       if (zone) {
         releaseZone(zone, `keyboard:${key}`);
@@ -595,7 +917,7 @@ export default function ArcadeStage() {
       window.removeEventListener("keyup", handleKeyUp);
       window.removeEventListener("blur", handleBlur);
     };
-  }, [pressZone, releaseZone, clearPressedSources]);
+  }, [keyMap, pressZone, releaseZone, clearPressedSources]);
 
   // Game loop.
   // AudioContext is the clock; RAF only updates visuals.
@@ -606,12 +928,13 @@ export default function ArcadeStage() {
 
     function frame() {
       const chartTime =
-        clock.getTimeMs() - TEST_CHART.offset;
+        clock.getTimeMs() - effectiveOffset;
 
       setFrameTime(chartTime);
 
-      // Beat clicks.
+      // Beat clicks (only when there is no backing track).
       if (
+        !clock.hasAudio() &&
         chartTime >= 0 &&
         chartTime >= nextBeatRef.current * BEAT_MS
       ) {
@@ -630,7 +953,18 @@ export default function ArcadeStage() {
           chartTime > note.time + JUDGMENT_WINDOW
         ) {
           judgedNotesRef.current.add(note.id);
-          registerMiss();
+          registerMiss(note.id, note.zone);
+        }
+      }
+
+      // Automatic Touch MISS.
+      for (const note of TOUCH_NOTES) {
+        if (
+          !judgedNotesRef.current.has(note.id) &&
+          chartTime > note.time + JUDGMENT_WINDOW
+        ) {
+          judgedNotesRef.current.add(note.id);
+          registerMiss(note.id, note.zone);
         }
       }
 
@@ -642,7 +976,7 @@ export default function ArcadeStage() {
           chartTime > note.time + JUDGMENT_WINDOW
         ) {
           judgedNotesRef.current.add(note.id);
-          registerMiss();
+          registerMiss(note.id, note.zone);
         }
       }
 
@@ -654,7 +988,7 @@ export default function ArcadeStage() {
           chartTime > note.time + JUDGMENT_WINDOW
         ) {
           judgedNotesRef.current.add(note.id);
-          registerMiss();
+          registerMiss(note.id, note.zone);
         }
       }
 
@@ -706,15 +1040,9 @@ export default function ArcadeStage() {
       }
 
       // Finish after every note has been judged.
-      const lastNoteEnd = Math.max(
-        ...PLAYABLE_NOTES.map(
-          (note) => note.time + note.duration
-        )
-      );
-
       if (
         judgedNotesRef.current.size >= TOTAL_NOTES &&
-        chartTime > lastNoteEnd + 1500
+        chartTime > LAST_NOTE_END + 1500
       ) {
         clock.pause();
         clearPressedSources();
@@ -731,6 +1059,14 @@ export default function ArcadeStage() {
       window.cancelAnimationFrame(animationId);
     };
   }, [
+    effectiveOffset,
+    BEAT_MS,
+    HOLD_NOTES,
+    LAST_NOTE_END,
+    SLIDE_NOTES,
+    TAP_NOTES,
+    TOUCH_NOTES,
+    TOTAL_NOTES,
     status,
     clock,
     registerMiss,
@@ -749,7 +1085,7 @@ export default function ArcadeStage() {
         window.clearInterval(countdownTimerRef.current);
       }
 
-      clock.pause();
+      void clock.dispose();
     };
   }, [clock]);
 
@@ -786,6 +1122,51 @@ export default function ArcadeStage() {
     }
   };
 
+  // Check if a pointer at arena percentage coordinates hits any Touch note.
+  const triggerTouchAtPoint = (point: { x: number; y: number }) => {
+    if (statusRef.current !== "playing") return;
+
+    const chartTime = clock.getTimeMs() - effectiveOffset;
+
+    for (const note of TOUCH_NOTES) {
+      if (judgedNotesRef.current.has(note.id)) continue;
+
+      const offset = chartTime - note.time;
+      if (Math.abs(offset) > JUDGMENT_WINDOW) continue;
+
+      if (!isPointNearZone(point, note.zone, 15)) continue;
+
+      const judgment = calculateJudgment(offset);
+      if (judgment === "miss") continue;
+
+      clock.playTouchSe(Boolean(note.isFirework));
+      judgedNotesRef.current.add(note.id);
+      setLastInput(note.zone);
+      registerHit(
+        note.id,
+        note.zone,
+        judgment,
+        offset,
+        Boolean(note.isFirework)
+      );
+    }
+  };
+
+  // Allow direct tapping on any Touch zone (A/B/C/D/E) anywhere on the arena.
+  const handleArenaPointerDown = (
+    event: PointerEvent<HTMLDivElement>
+  ) => {
+    if (statusRef.current !== "playing") return;
+
+    const rect = arenaRef.current?.getBoundingClientRect();
+    if (!rect || rect.width <= 0 || rect.height <= 0) return;
+
+    triggerTouchAtPoint({
+      x: ((event.clientX - rect.left) / rect.width) * 100,
+      y: ((event.clientY - rect.top) / rect.height) * 100,
+    });
+  };
+
   // Track captured pointer movement across the entire arena.
   const handleArenaPointerMove = (
     event: PointerEvent<HTMLDivElement>
@@ -803,27 +1184,28 @@ export default function ArcadeStage() {
       y: ((event.clientY - rect.top) / rect.height) * 100,
     };
 
-    const nearestZone = getNearestSlideZone(point, 12);
-
-    if (!nearestZone) return;
+    if (event.buttons > 0 || event.pointerType === "touch") {
+      triggerTouchAtPoint(point);
+    }
 
     for (const slide of activeSlidesRef.current.values()) {
       if (slide.pointerId !== event.pointerId) continue;
 
-      if (nearestZone === slide.endZone) {
+      if (isPointNearZone(point, slide.endZone, 13)) {
         slide.reachedEnd = true;
       }
     }
   };
 
-  const accuracy =
-    TOTAL_NOTES > 0
-      ? ((hitCount / TOTAL_NOTES) * 100).toFixed(1)
-      : "0.0";
+  const achievementText = achievement.toFixed(4);
+  const rank = getMaimaiRank(achievement);
 
   // Notes currently visible on the radial track.
   const displayNotes = PLAYABLE_NOTES.filter((note) => {
     if (judgedNotesRef.current.has(note.id)) return false;
+
+    const noteApproach =
+      note.type === "touch" ? touchApproachTime : approachTime;
 
     const visibleEnd =
       note.type === "hold" || note.type === "slide"
@@ -831,7 +1213,7 @@ export default function ArcadeStage() {
         : note.time;
 
     return (
-      frameTime >= note.time - APPROACH_TIME &&
+      frameTime >= note.time - noteApproach &&
       frameTime <= visibleEnd + JUDGMENT_WINDOW
     );
   });
@@ -848,10 +1230,21 @@ export default function ArcadeStage() {
     <section className="grid gap-6 lg:grid-cols-[minmax(0,1fr)_280px]">
       {/* Game field */}
       <div className="relative flex min-h-[520px] items-center justify-center overflow-hidden rounded-3xl border border-white/10 bg-[#0B1929] p-5 md:min-h-[650px]">
+        {coverUrl && (
+          // eslint-disable-next-line @next/next/no-img-element
+          <img
+            src={coverUrl}
+            alt=""
+            aria-hidden="true"
+            style={{ opacity: Math.max(0.05, 1 - settings.bgDim) }}
+            className="pointer-events-none absolute inset-0 h-full w-full object-cover blur-[2px] transition-opacity"
+          />
+        )}
         <div className="pointer-events-none absolute inset-0 bg-[radial-gradient(circle_at_center,rgba(16,185,220,0.16),transparent_58%)]" />
 
         <div
           ref={arenaRef}
+          onPointerDown={handleArenaPointerDown}
           onPointerMove={handleArenaPointerMove}
           className="relative aspect-square w-full max-w-[580px]"
         >
@@ -861,14 +1254,94 @@ export default function ArcadeStage() {
 
           <div className="absolute inset-[3%] rounded-full border border-dashed border-white/10" />
 
-          {/* Moving Tap, Hold and Slide notes */}
+          {/* Moving Tap, Hold, Slide and inward-closing Touch notes */}
           {displayNotes.map((note) => {
-            const zone = ZONES.find(
-              (item) => item.id === note.zone
-            );
+            const targetPoint = SLIDE_ZONES[note.zone];
+            const targetX = targetPoint?.x ?? 50;
+            const targetY = targetPoint?.y ?? 50;
 
-            const targetX = zone?.x ?? 50;
-            const targetY = zone?.y ?? 50;
+            const isEach = EACH_NOTE_IDS.has(note.id);
+            const isBreak = Boolean(note.isBreak);
+
+            if (note.type === "touch") {
+              const touchProgress = Math.max(
+                0,
+                Math.min(
+                  1,
+                  (frameTime - (note.time - touchApproachTime)) /
+                    touchApproachTime
+                )
+              );
+
+              // Four triangular petals shrink inward from outer gap to center.
+              const petalGap = (1 - touchProgress) * 26;
+              const petalColor = isEach ? "#fbbf24" : "#38bdf8";
+
+              return (
+                <div
+                  key={note.id}
+                  className="pointer-events-none absolute z-30 h-[15%] w-[15%] -translate-x-1/2 -translate-y-1/2"
+                  style={{
+                    left: `${targetX}%`,
+                    top: `${targetY}%`,
+                    opacity: 0.35 + touchProgress * 0.65,
+                  }}
+                >
+                  {note.isFirework && (
+                    <span className="absolute inset-[-14%] animate-pulse rounded-full border-2 border-dashed border-amber-300/70 shadow-[0_0_24px_rgba(251,191,36,0.55)]" />
+                  )}
+                  <svg
+                    viewBox="0 0 100 100"
+                    className={`h-full w-full ${
+                      isEach
+                        ? "drop-shadow-[0_0_12px_rgba(251,191,36,0.9)]"
+                        : "drop-shadow-[0_0_12px_rgba(56,189,248,0.9)]"
+                    }`}
+                  >
+                    {/* Center target dot */}
+                    <circle
+                      cx="50"
+                      cy="50"
+                      r="7"
+                      fill="#ffffff"
+                      opacity="0.9"
+                    />
+                    {/* Top petal */}
+                    <polygon
+                      points={`50,${42 - petalGap} 38,${22 - petalGap} 62,${22 - petalGap}`}
+                      fill={petalColor}
+                      stroke="#ffffff"
+                      strokeWidth="3"
+                      strokeLinejoin="round"
+                    />
+                    {/* Right petal */}
+                    <polygon
+                      points={`${58 + petalGap},50 ${78 + petalGap},38 ${78 + petalGap},62`}
+                      fill={petalColor}
+                      stroke="#ffffff"
+                      strokeWidth="3"
+                      strokeLinejoin="round"
+                    />
+                    {/* Bottom petal */}
+                    <polygon
+                      points={`50,${58 + petalGap} 38,${78 + petalGap} 62,${78 + petalGap}`}
+                      fill={petalColor}
+                      stroke="#ffffff"
+                      strokeWidth="3"
+                      strokeLinejoin="round"
+                    />
+                    {/* Left petal */}
+                    <polygon
+                      points={`${42 - petalGap},50 ${22 - petalGap},38 ${22 - petalGap},62`}
+                      fill={petalColor}
+                      stroke="#ffffff"
+                      strokeWidth="3"
+                      strokeLinejoin="round"
+                    />
+                  </svg>
+                </div>
+              );
+            }
 
             const dx = targetX - 50;
             const dy = targetY - 50;
@@ -890,8 +1363,8 @@ export default function ArcadeStage() {
               0,
               Math.min(
                 1,
-                (frameTime - (note.time - APPROACH_TIME)) /
-                  APPROACH_TIME
+                (frameTime - (note.time - approachTime)) /
+                  approachTime
               )
             );
 
@@ -900,8 +1373,8 @@ export default function ArcadeStage() {
               0,
               Math.min(
                 1,
-                (frameTime - (note.time - APPROACH_TIME)) /
-                  APPROACH_TIME
+                (frameTime - (note.time - approachTime)) /
+                  approachTime
               )
             );
 
@@ -912,8 +1385,8 @@ export default function ArcadeStage() {
               0,
               Math.min(
                 1,
-                (frameTime - (holdEndTime - APPROACH_TIME)) /
-                  APPROACH_TIME
+                (frameTime - (holdEndTime - approachTime)) /
+                  approachTime
               )
             );
 
@@ -950,19 +1423,31 @@ export default function ArcadeStage() {
               ? 50 + dy * startRadius
               : tapY;
 
-            // Slide path and moving head.
+            // Slide path and moving head (1-beat wait after Star Tap).
             const slideEndZone = note.endZone;
             const slidePath = isSlide && slideEndZone
-              ? getSlidePath(note.zone, slideEndZone)
+              ? getSlidePath(
+                  note.zone,
+                  slideEndZone,
+                  note.slideShape ?? "straight",
+                  note.slideSegments
+                )
               : null;
 
-            const slideEndTime = note.time + note.duration;
+            const slideDelay =
+              note.slideDelay ??
+              Math.min(BEAT_MS, note.duration * 0.5);
+            const slideMoveStart = note.time + slideDelay;
+            const slideMoveDuration = Math.max(
+              1,
+              note.duration - slideDelay
+            );
 
             const slideProgress = slidePath
               ? getSlideProgress(
                   frameTime,
-                  note.time,
-                  note.duration,
+                  slideMoveStart,
+                  slideMoveDuration,
                   slidePath
                 )
               : null;
@@ -971,28 +1456,16 @@ export default function ArcadeStage() {
               if (frameTime < note.time) {
                 x = 50 + dx * startRadius;
                 y = 50 + dy * startRadius;
+              } else if (frameTime < slideMoveStart) {
+                x = slidePath.start.x;
+                y = slidePath.start.y;
               } else {
                 x = slideProgress.x;
                 y = slideProgress.y;
               }
             }
 
-            const slideDx = slidePath
-              ? slidePath.end.x - slidePath.start.x
-              : 0;
-
-            const slideDy = slidePath
-              ? slidePath.end.y - slidePath.start.y
-              : 0;
-
-            const slideLength = Math.hypot(
-              slideDx,
-              slideDy
-            );
-
-            const slideAngle =
-              Math.atan2(slideDy, slideDx) *
-              (180 / Math.PI);
+            const slideLength = slidePath ? slidePath.length : 0;
 
             const slideHeadActive =
               isSliding ||
@@ -1003,51 +1476,83 @@ export default function ArcadeStage() {
                 ? `${note.zone} → ${note.endZone}`
                 : "SLIDE";
 
+            const noteApproachScale =
+              0.48 + startProgress * 0.52;
+
+            const tapRingStyle = isBreak
+              ? "border-[4px] border-orange-400 bg-red-500/30 shadow-[0_0_28px_rgba(249,115,22,0.95)]"
+              : isEach
+                ? "border-[4px] border-amber-300 bg-amber-400/25 shadow-[0_0_24px_rgba(251,191,36,0.9)]"
+                : "border-[4px] border-pink-400 bg-pink-500/25 shadow-[0_0_24px_rgba(244,114,182,0.85)]";
+
+            const holdBarStyle = isBreak
+              ? isHolding
+                ? "border-orange-200 bg-orange-400/75 shadow-[0_0_24px_rgba(249,115,22,0.95)]"
+                : "border-orange-300/80 bg-red-500/40 shadow-[0_0_16px_rgba(249,115,22,0.65)]"
+              : isEach
+                ? isHolding
+                  ? "border-amber-100 bg-amber-300/75 shadow-[0_0_24px_rgba(251,191,36,0.95)]"
+                  : "border-amber-200/80 bg-amber-400/40 shadow-[0_0_16px_rgba(251,191,36,0.6)]"
+                : isHolding
+                  ? "border-pink-100 bg-pink-400/75 shadow-[0_0_24px_rgba(244,114,182,0.95)]"
+                  : "border-pink-200/80 bg-pink-500/40 shadow-[0_0_16px_rgba(244,114,182,0.6)]";
+
+            const chevronCount = Math.max(
+              5,
+              Math.floor(slideLength / 8)
+            );
+            const slideChevrons = slidePath
+              ? getSlideSamplePoints(slidePath, chevronCount)
+              : [];
+
             return (
               <Fragment key={note.id}>
                 {/* Hold duration bar */}
                 {isHold && holdLength > 0 && (
                   <div
-                    className={`pointer-events-none absolute z-10 rounded-full border border-cyan-200/70 ${
-                      isHolding
-                        ? "bg-cyan-200/70 shadow-[0_0_24px_rgba(34,211,238,0.95)]"
-                        : "bg-cyan-400/35 shadow-[0_0_16px_rgba(34,211,238,0.55)]"
-                    }`}
+                    className={`pointer-events-none absolute z-10 rounded-full border-2 ${holdBarStyle}`}
                     style={{
                       left: `${holdX}%`,
                       top: `${holdY}%`,
                       width: `${holdLength}%`,
-                      height: isHolding ? "3.5%" : "2.8%",
-                      minHeight: "8px",
+                      height: isHolding ? "4.6%" : "3.8%",
+                      minHeight: "10px",
                       transform: `translateY(-50%) rotate(${holdAngle}deg)`,
                       transformOrigin: "0% 50%",
                     }}
                   />
                 )}
 
-                {/* Slide trajectory */}
+                {/* Slide trajectory with maimai-style chevrons (supports straight & arc) */}
                 {isSlide && slidePath && (
                   <>
-                    <div
-                      className={`pointer-events-none absolute z-10 rounded-full ${
-                        slideHeadActive
-                          ? "bg-fuchsia-300/70 shadow-[0_0_18px_rgba(217,70,239,0.9)]"
-                          : "bg-fuchsia-400/30"
-                      }`}
-                      style={{
-                        left: `${slidePath.start.x}%`,
-                        top: `${slidePath.start.y}%`,
-                        width: `${slideLength}%`,
-                        height: "1.2%",
-                        minHeight: "4px",
-                        transform: `translateY(-50%) rotate(${slideAngle}deg)`,
-                        transformOrigin: "0% 50%",
-                      }}
-                    />
+                    {slideChevrons.map((pt, idx) => (
+                      <span
+                        key={idx}
+                        className={`pointer-events-none absolute z-10 text-sm font-black leading-none ${
+                          slideHeadActive
+                            ? isEach
+                              ? "text-amber-300 drop-shadow-[0_0_8px_rgba(251,191,36,0.9)]"
+                              : "text-sky-300 drop-shadow-[0_0_8px_rgba(56,189,248,0.9)]"
+                            : "text-sky-300/45"
+                        }`}
+                        style={{
+                          left: `${pt.x}%`,
+                          top: `${pt.y}%`,
+                          transform: `translate(-50%, -50%) rotate(${pt.angleDeg}deg)`,
+                        }}
+                      >
+                        &gt;
+                      </span>
+                    ))}
 
                     {/* Slide endpoint */}
                     <div
-                      className="pointer-events-none absolute z-20 flex h-[9%] w-[9%] items-center justify-center rounded-full border-[3px] border-fuchsia-300 bg-fuchsia-500/20 text-[10px] font-black text-fuchsia-100 shadow-[0_0_22px_rgba(217,70,239,0.7)]"
+                      className={`pointer-events-none absolute z-20 flex h-[9%] w-[9%] items-center justify-center rounded-full border-[3px] text-[10px] font-black ${
+                        isEach
+                          ? "border-amber-300 bg-amber-500/20 text-amber-100 shadow-[0_0_22px_rgba(251,191,36,0.7)]"
+                          : "border-sky-300 bg-sky-500/20 text-sky-100 shadow-[0_0_22px_rgba(56,189,248,0.7)]"
+                      }`}
                       style={{
                         left: `${slidePath.end.x}%`,
                         top: `${slidePath.end.y}%`,
@@ -1060,7 +1565,7 @@ export default function ArcadeStage() {
                     {/* Slide route label */}
                     {isSliding && (
                       <div
-                        className="pointer-events-none absolute z-30 -translate-x-1/2 -translate-y-1/2 rounded-md bg-fuchsia-950/90 px-2 py-1 text-[9px] font-black text-fuchsia-200"
+                        className="pointer-events-none absolute z-30 -translate-x-1/2 -translate-y-1/2 rounded-md bg-sky-950/90 px-2 py-1 text-[9px] font-black text-sky-200"
                         style={{
                           left: `${slidePath.end.x}%`,
                           top: `${slidePath.end.y - 8}%`,
@@ -1073,38 +1578,108 @@ export default function ArcadeStage() {
                 )}
 
                 {/* Note head */}
-                <div
-                  className={`pointer-events-none absolute z-30 flex items-center justify-center rounded-full font-black ${
-                    isHold
-                      ? "h-[9%] w-[9%] border-[3px] border-cyan-200 bg-cyan-300 text-cyan-950 shadow-[0_0_25px_rgba(34,211,238,0.8)]"
-                      : isSlide
-                        ? "h-[8%] w-[8%] border-[3px] border-fuchsia-200 bg-fuchsia-500 text-white shadow-[0_0_28px_rgba(217,70,239,0.9)]"
-                        : "h-[7%] w-[7%] border-2 border-yellow-300 bg-yellow-300/20 text-yellow-100 shadow-[0_0_25px_rgba(250,204,21,0.7)]"
-                  } ${
-                    isHolding || isSliding
-                      ? "scale-110 ring-4 ring-cyan-300/50"
-                      : ""
-                  }`}
-                  style={{
-                    left: `${x}%`,
-                    top: `${y}%`,
-                    transform: "translate(-50%, -50%)",
-                  }}
-                >
-                  {isHold
-                    ? "H"
-                    : isSlide
-                      ? "S"
-                      : note.zone === "C"
-                        ? "C"
-                        : note.zone.slice(1)}
-                </div>
+                {isSlide ? (
+                  <div
+                    className={`pointer-events-none absolute z-30 flex h-[9.5%] w-[9.5%] items-center justify-center ${
+                      isSliding ? "scale-110" : ""
+                    }`}
+                    style={{
+                      left: `${x}%`,
+                      top: `${y}%`,
+                      transform: `translate(-50%, -50%) scale(${
+                        frameTime < note.time ? noteApproachScale : 1
+                      }) rotate(${frameTime * 0.22}deg)`,
+                    }}
+                  >
+                    <svg
+                      viewBox="0 0 100 100"
+                      className={`h-full w-full ${
+                        isEach
+                          ? "drop-shadow-[0_0_12px_rgba(251,191,36,0.95)]"
+                          : "drop-shadow-[0_0_12px_rgba(56,189,248,0.95)]"
+                      }`}
+                    >
+                      <polygon
+                        points="50,6 63,35 95,38 70,59 78,91 50,74 22,91 30,59 5,38 37,35"
+                        fill={isEach ? "#fbbf24" : "#38bdf8"}
+                        stroke="#ffffff"
+                        strokeWidth="6"
+                        strokeLinejoin="round"
+                      />
+                    </svg>
+                  </div>
+                ) : (
+                  <div
+                    className={`pointer-events-none absolute z-30 flex items-center justify-center rounded-full ${
+                      isHold
+                        ? `h-[9%] w-[9%] border-[4px] ${
+                            isBreak
+                              ? "border-orange-300 bg-red-500/80 shadow-[0_0_25px_rgba(249,115,22,0.9)]"
+                              : isEach
+                                ? "border-amber-200 bg-amber-400/80 shadow-[0_0_25px_rgba(251,191,36,0.85)]"
+                                : "border-pink-200 bg-pink-500/80 shadow-[0_0_25px_rgba(244,114,182,0.85)]"
+                          }`
+                        : `h-[8.5%] w-[8.5%] ${tapRingStyle}`
+                    } ${
+                      isHolding ? "scale-110 ring-4 ring-white/50" : ""
+                    }`}
+                    style={{
+                      left: `${x}%`,
+                      top: `${y}%`,
+                      transform: `translate(-50%, -50%) scale(${noteApproachScale})`,
+                    }}
+                  >
+                    <span className="h-[42%] w-[42%] rounded-full border-2 border-white/90 bg-white/25" />
+                  </div>
+                )}
               </Fragment>
             );
           })}
 
-          {/* Center C */}
-          <div className="absolute left-1/2 top-1/2 z-20 flex h-[25%] w-[25%] -translate-x-1/2 -translate-y-1/2 items-center justify-center">
+          {/* Hit burst VFX & floating zone judgment */}
+          {hitEffects.map((effect) => {
+            const point = SLIDE_ZONES[effect.zone];
+            const isMiss = effect.judgment === "miss";
+
+            return (
+              <div
+                key={effect.id}
+                className="pointer-events-none absolute z-35 flex -translate-x-1/2 -translate-y-1/2 flex-col items-center justify-center"
+                style={{
+                  left: `${point.x}%`,
+                  top: `${point.y}%`,
+                }}
+              >
+                <span
+                  className={`h-20 w-20 animate-ping rounded-full border-2 opacity-60 ${
+                    isMiss
+                      ? "border-slate-500/60"
+                      : effect.isFirework
+                        ? "border-amber-300 shadow-[0_0_32px_rgba(251,191,36,0.9)]"
+                        : effect.judgment === "critical-perfect"
+                          ? "border-amber-300"
+                          : "border-pink-400"
+                  }`}
+                />
+                {effect.isFirework && !isMiss && (
+                  <span className="absolute h-36 w-36 animate-ping rounded-full border-2 border-dashed border-cyan-300/80 opacity-75" />
+                )}
+                <span
+                  className={`-mt-12 whitespace-nowrap text-[10px] font-black tracking-wider ${judgmentColorClass(
+                    effect.judgment
+                  )}`}
+                >
+                  {effect.judgment === "critical-perfect"
+                    ? "CRITICAL"
+                    : effect.judgment.toUpperCase()}
+                  {effect.bias ? ` · ${effect.bias.toUpperCase()}` : ""}
+                </span>
+              </div>
+            );
+          })}
+
+          {/* Center C / Live maimai DX Combo & Achievement HUD */}
+          <div className="absolute left-1/2 top-1/2 z-20 flex h-[27%] w-[27%] -translate-x-1/2 -translate-y-1/2 items-center justify-center">
             <button
               type="button"
               aria-label="Center C zone"
@@ -1120,21 +1695,52 @@ export default function ArcadeStage() {
               className={`flex h-full w-full touch-none flex-col items-center justify-center rounded-full border-2 transition-all duration-75 ${
                 activeZones.includes("C")
                   ? "scale-95 border-white bg-cyan-300 text-[#07111F] shadow-[0_0_45px_rgba(34,211,238,0.9)]"
-                  : "border-cyan-400/50 bg-[#102B40] text-cyan-200 shadow-[0_0_30px_rgba(34,211,238,0.12)]"
+                  : "border-cyan-400/50 bg-[#0D2235]/95 text-cyan-200 shadow-[0_0_30px_rgba(34,211,238,0.16)]"
               }`}
             >
-              <span className="text-3xl font-black md:text-5xl">
-                C
-              </span>
+              {status === "playing" ? (
+                <>
+                  <span className="text-[9px] font-bold tracking-[0.2em] text-cyan-300/80">
+                    COMBO
+                  </span>
+                  <span className="text-3xl font-black leading-none text-white tabular-nums md:text-4xl">
+                    {combo}
+                  </span>
+                  <span className="mt-1 text-[10px] font-extrabold tabular-nums text-amber-300 md:text-xs">
+                    {achievementText}%
+                  </span>
+                  {centerFeedback && (
+                    <span
+                      key={centerFeedback.seq}
+                      className={`mt-0.5 text-[9px] font-black tracking-wider ${judgmentColorClass(
+                        centerFeedback.judgment
+                      )}`}
+                    >
+                      {centerFeedback.judgment === "critical-perfect"
+                        ? "CRITICAL"
+                        : centerFeedback.judgment.toUpperCase()}
+                      {centerFeedback.bias
+                        ? ` ${centerFeedback.bias.toUpperCase()}`
+                        : ""}
+                    </span>
+                  )}
+                </>
+              ) : (
+                <>
+                  <span className="text-3xl font-black md:text-5xl">
+                    C
+                  </span>
 
-              <span className="mt-1 text-[9px] font-bold tracking-widest md:text-xs">
-                SPACE
-              </span>
+                  <span className="mt-1 text-[9px] font-bold tracking-widest md:text-xs">
+                    {keyLabels.C}
+                  </span>
+                </>
+              )}
             </button>
           </div>
 
           {/* Eight directions */}
-          {ZONES.map((zone) => {
+          {zones.map((zone) => {
             const active = activeZones.includes(zone.id);
 
             return (
@@ -1190,7 +1796,7 @@ export default function ArcadeStage() {
                 ) : (
                   <p className="mt-3 text-2xl font-black text-white">
                     {status === "idle"
-                      ? "NEON PULSE"
+                      ? ACTIVE_CHART.title
                       : status === "paused"
                         ? "GAME PAUSED"
                         : "TRACK CLEAR"}
@@ -1199,7 +1805,7 @@ export default function ArcadeStage() {
 
                 <p className="mt-2 text-xs text-slate-400">
                   {status === "idle"
-                    ? "Press START GAME to begin"
+                    ? subtitle || ACTIVE_CHART.artist || "Press START GAME to begin"
                     : status === "countdown"
                       ? "GET READY!"
                       : status === "paused"
@@ -1289,17 +1895,31 @@ export default function ArcadeStage() {
 
           <div className="mt-4 grid grid-cols-2 gap-4">
             <div>
-              <p className="text-xs text-slate-500">ACCURACY</p>
+              <p className="text-xs text-slate-500">ACHIEVEMENT</p>
 
-              <p className="mt-1 text-3xl font-black text-cyan-300">
-                {accuracy}%
+              <p className="mt-1 text-2xl font-black tabular-nums text-amber-300">
+                {achievementText}%
               </p>
+            </div>
+
+            <div>
+              <p className="text-xs text-slate-500">RANK</p>
+
+              <div className="mt-1">
+                <span
+                  className={`inline-flex rounded-lg border px-2.5 py-0.5 text-lg font-black tracking-wider ${rankBadgeStyle(
+                    rank
+                  )}`}
+                >
+                  {rank}
+                </span>
+              </div>
             </div>
 
             <div>
               <p className="text-xs text-slate-500">COMBO</p>
 
-              <p className="mt-1 text-3xl font-black text-white">
+              <p className="mt-1 text-2xl font-black text-white">
                 {combo}
               </p>
             </div>
@@ -1311,29 +1931,31 @@ export default function ArcadeStage() {
                 {maxCombo}
               </p>
             </div>
+          </div>
 
-            <div>
-              <p className="text-xs text-slate-500">PROGRESS</p>
-
-              <p className="mt-1 text-2xl font-black text-white">
-                {judgedCount}/{TOTAL_NOTES}
-              </p>
-            </div>
+          <div className="mt-3 flex items-center justify-between text-xs text-slate-400">
+            <span>PROGRESS</span>
+            <span className="font-bold tabular-nums text-white">
+              {judgedCount}/{TOTAL_NOTES}
+            </span>
           </div>
 
           <div className="mt-4 h-2 overflow-hidden rounded-full bg-white/10">
             <div
               className="h-full rounded-full bg-cyan-400 transition-all"
               style={{
-                width: `${(judgedCount / TOTAL_NOTES) * 100}%`,
+                width: `${
+                  TOTAL_NOTES > 0 ? (judgedCount / TOTAL_NOTES) * 100 : 0
+                }%`,
               }}
             />
           </div>
 
-          <div className="mt-4 flex justify-between text-xs text-slate-500">
+          <div className="mt-4 flex flex-wrap justify-between gap-2 text-xs text-slate-500">
             <span>TAP: {TAP_NOTES.length}</span>
             <span>HOLD: {HOLD_NOTES.length}</span>
             <span>SLIDE: {SLIDE_NOTES.length}</span>
+            <span>TOUCH: {TOUCH_NOTES.length}</span>
           </div>
         </div>
 
@@ -1367,6 +1989,15 @@ export default function ArcadeStage() {
               </div>
             ))}
           </div>
+
+          <div className="mt-3 flex items-center justify-between border-t border-white/10 pt-2.5 text-xs">
+            <span className="font-bold text-sky-300">
+              FAST: <span className="tabular-nums">{fastCount}</span>
+            </span>
+            <span className="font-bold text-rose-300">
+              LATE: <span className="tabular-nums">{lateCount}</span>
+            </span>
+          </div>
         </div>
 
         {/* Last judgment */}
@@ -1384,32 +2015,45 @@ export default function ArcadeStage() {
           </p>
 
           <p className="mt-3 text-xs leading-5 text-slate-500">
-            Q W E R / U I O P = A1-A8
+            {settings.keyPreset === "ring"
+              ? "E D C X Z A Q W = A1-A8（顺时针环形）"
+              : "Q W E R / U I O P = A1-A8"}
             <br />
-            SPACE = CENTER C
+            {keyLabels.C} = CENTER C
             <br />
-            Hold the button until the Hold note ends.
+            Touch: 点击/划过屏幕任意 Touch 区域（或按对应扇区按键）
             <br />
-            Slide: start at the first zone and move to the endpoint.
+            Hold: 按住至音符结束（尾判 150ms 宽容）
             <br />
-            Keyboard Slide: press start zone, then endpoint.
-            <br />
-            Touch screen is also supported.
+            Slide: 击打星标后沿箭头滑动至终点
           </p>
         </div>
 
         {/* Result */}
         {status === "finished" && (
-          <div className="rounded-2xl border border-green-400/30 bg-green-400/10 p-5">
-            <p className="text-sm font-black text-green-300">
-              TRACK COMPLETE
+          <div className="rounded-2xl border border-amber-400/30 bg-gradient-to-br from-amber-400/15 via-[#0B1929] to-cyan-400/10 p-5">
+            <div className="flex items-center justify-between">
+              <p className="text-sm font-black text-amber-300">
+                TRACK COMPLETE
+              </p>
+              <span
+                className={`rounded-lg border px-2.5 py-0.5 text-base font-black ${rankBadgeStyle(
+                  rank
+                )}`}
+              >
+                {rank}
+              </span>
+            </div>
+
+            <p className="mt-2 text-2xl font-black tabular-nums text-white">
+              {achievementText}%
             </p>
 
             <p className="mt-2 text-xs text-slate-300">
               {hitCount} hits / {missCount} misses
             </p>
 
-            <p className="mt-2 text-xs text-slate-300">
+            <p className="mt-1 text-xs text-slate-300">
               Maximum combo: {maxCombo}
             </p>
           </div>

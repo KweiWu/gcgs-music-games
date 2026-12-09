@@ -88,18 +88,27 @@ export const TEST_CHART: Chart = {
       duration: 0,
     },
     {
+      id: "n11b",
+      type: "tap",
+      zone: "A6",
+      time: beat * 11,
+      duration: 0,
+    },
+    {
       id: "n12",
       type: "tap",
       zone: "A7",
       time: beat * 12,
       duration: 0,
+      isBreak: true,
     },
     {
       id: "n13",
-      type: "tap",
+      type: "touch",
       zone: "C",
       time: beat * 13,
       duration: 0,
+      isFirework: true,
     },
 
     // Slide: A1 to A3
@@ -112,12 +121,13 @@ export const TEST_CHART: Chart = {
       duration: beat * 2,
     },
 
-    // Slide: A5 to A7
+    // Slide: A5 to A7 (clockwise arc)
     {
       id: "n15",
       type: "slide",
       zone: "A5",
       endZone: "A7",
+      slideShape: "arc-cw",
       time: beat * 19,
       duration: beat * 2,
     },

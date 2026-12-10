@@ -11,9 +11,25 @@ import type { ChangeEvent, DragEvent } from "react";
 
 import ArcadeStage, {
   DEFAULT_ARCADE_SETTINGS,
+  getSpeedTiming,
+  SONIC_SPEED_VALUE,
   type ArcadeSettings,
+  type BoardScaleMode,
+  type CenterDisplayMode,
+  type GuideStyleMode,
+  type JudgeDisplayMode,
+  type JudgePositionMode,
   type KeyPreset,
+  type NoteSizeMode,
 } from "./arcade-stage";
+
+function formatSpeedLabel(speed: number) {
+  const { totalMs } = getSpeedTiming(speed);
+  if (speed >= SONIC_SPEED_VALUE) {
+    return `SONIC · ${totalMs}ms`;
+  }
+  return `${speed.toFixed(2).replace(/\.00$/, ".0")} · ${totalMs}ms`;
+}
 import { TEST_CHART } from "@/lib/arcade/chart/test-chart";
 import { parseSimaiChart } from "@/lib/arcade/chart/simai-parser";
 import {
@@ -81,9 +97,21 @@ function getSettingsSnapshot(): ArcadeSettings {
       noteSpeed:
         typeof parsed.noteSpeed === "number" &&
         parsed.noteSpeed >= 1 &&
-        parsed.noteSpeed <= 9.5
+        parsed.noteSpeed <= SONIC_SPEED_VALUE
           ? parsed.noteSpeed
           : DEFAULT_ARCADE_SETTINGS.noteSpeed,
+      touchSpeed:
+        typeof parsed.touchSpeed === "number" &&
+        parsed.touchSpeed >= 1 &&
+        parsed.touchSpeed <= SONIC_SPEED_VALUE
+          ? parsed.touchSpeed
+          : DEFAULT_ARCADE_SETTINGS.touchSpeed,
+      slideTiming:
+        typeof parsed.slideTiming === "number" &&
+        parsed.slideTiming >= -1 &&
+        parsed.slideTiming <= 1
+          ? parsed.slideTiming
+          : DEFAULT_ARCADE_SETTINGS.slideTiming,
       audioOffsetMs:
         typeof parsed.audioOffsetMs === "number" &&
         parsed.audioOffsetMs >= -200 &&
@@ -100,6 +128,49 @@ function getSettingsSnapshot(): ArcadeSettings {
         parsed.keyPreset === "ring" || parsed.keyPreset === "rows"
           ? parsed.keyPreset
           : DEFAULT_ARCADE_SETTINGS.keyPreset,
+      centerDisplay:
+        parsed.centerDisplay === "off" ||
+        parsed.centerDisplay === "combo" ||
+        parsed.centerDisplay === "achievement-plus" ||
+        parsed.centerDisplay === "achievement-minus" ||
+        parsed.centerDisplay === "combo-ach"
+          ? parsed.centerDisplay
+          : DEFAULT_ARCADE_SETTINGS.centerDisplay,
+      judgeDisplay:
+        parsed.judgeDisplay === "type-1a" ||
+        parsed.judgeDisplay === "type-2a" ||
+        parsed.judgeDisplay === "type-3a" ||
+        parsed.judgeDisplay === "off"
+          ? parsed.judgeDisplay
+          : DEFAULT_ARCADE_SETTINGS.judgeDisplay,
+      judgePosition:
+        parsed.judgePosition === "inner" ||
+        parsed.judgePosition === "ring" ||
+        parsed.judgePosition === "outer"
+          ? parsed.judgePosition
+          : DEFAULT_ARCADE_SETTINGS.judgePosition,
+      guideStyle:
+        parsed.guideStyle === "default" ||
+        parsed.guideStyle === "simple" ||
+        parsed.guideStyle === "sensor"
+          ? parsed.guideStyle
+          : DEFAULT_ARCADE_SETTINGS.guideStyle,
+      noteSize:
+        parsed.noteSize === "s" ||
+        parsed.noteSize === "m" ||
+        parsed.noteSize === "l"
+          ? parsed.noteSize
+          : DEFAULT_ARCADE_SETTINGS.noteSize,
+      showButtonLabels:
+        typeof parsed.showButtonLabels === "boolean"
+          ? parsed.showButtonLabels
+          : DEFAULT_ARCADE_SETTINGS.showButtonLabels,
+      boardScale:
+        parsed.boardScale === "86in" ||
+        parsed.boardScale === "75in" ||
+        parsed.boardScale === "auto"
+          ? parsed.boardScale
+          : DEFAULT_ARCADE_SETTINGS.boardScale,
     };
 
     return cachedSettingsValue;
@@ -120,6 +191,7 @@ export default function ArcadePlayer() {
   const [loadingText, setLoadingText] = useState<string | null>(null);
   const [importError, setImportError] = useState<string | null>(null);
   const [isDragging, setIsDragging] = useState(false);
+  const [showDisplaySettings, setShowDisplaySettings] = useState(false);
 
   const settings = useSyncExternalStore(
     subscribeSettings,
@@ -385,6 +457,18 @@ export default function ArcadePlayer() {
               导入文件夹
             </button>
 
+            <button
+              type="button"
+              onClick={() => setShowDisplaySettings((v) => !v)}
+              className={`rounded-xl border px-3.5 py-2 text-xs font-bold transition ${
+                showDisplaySettings
+                  ? "border-pink-400 bg-pink-400/20 text-pink-200"
+                  : "border-white/15 bg-white/5 text-slate-200 hover:bg-white/10"
+              }`}
+            >
+              {showDisplaySettings ? "收起显示设置" : "机台显示设置"}
+            </button>
+
             {selectedSongId !== null && (
               <button
                 type="button"
@@ -473,24 +557,46 @@ export default function ArcadePlayer() {
           </div>
         )}
 
-        {/* Play settings bar: Note Speed, Audio Offset, Key Preset, BG Dim */}
-        <div className="mt-4 grid gap-3 border-t border-white/10 pt-3 sm:grid-cols-2 lg:grid-cols-4">
+        {/* Play settings bar: Tap Speed, Touch Speed, Slide Timing, Offset, Dim, Keys */}
+        <div className="mt-4 grid gap-3 border-t border-white/10 pt-3 sm:grid-cols-2 lg:grid-cols-3 xl:grid-cols-6">
           <label className="flex flex-col gap-1 text-xs">
             <span className="flex items-center justify-between text-slate-400">
-              <span>流速 (SPEED)</span>
-              <span className="font-black tabular-nums text-cyan-300">
-                {settings.noteSpeed.toFixed(1)}
+              <span>Tap 流速</span>
+              <span className="font-black tabular-nums text-pink-300">
+                {formatSpeedLabel(settings.noteSpeed)}
               </span>
             </span>
             <input
               type="range"
-              min={2}
-              max={9.5}
-              step={0.5}
+              min={1}
+              max={SONIC_SPEED_VALUE}
+              step={0.25}
               value={settings.noteSpeed}
               onChange={(event) =>
                 updateSettings({
                   noteSpeed: Number(event.target.value),
+                })
+              }
+              className="accent-pink-400"
+            />
+          </label>
+
+          <label className="flex flex-col gap-1 text-xs">
+            <span className="flex items-center justify-between text-slate-400">
+              <span>Touch 流速</span>
+              <span className="font-black tabular-nums text-cyan-300">
+                {formatSpeedLabel(settings.touchSpeed)}
+              </span>
+            </span>
+            <input
+              type="range"
+              min={1}
+              max={SONIC_SPEED_VALUE}
+              step={0.25}
+              value={settings.touchSpeed}
+              onChange={(event) =>
+                updateSettings({
+                  touchSpeed: Number(event.target.value),
                 })
               }
               className="accent-cyan-400"
@@ -499,7 +605,31 @@ export default function ArcadePlayer() {
 
           <label className="flex flex-col gap-1 text-xs">
             <span className="flex items-center justify-between text-slate-400">
-              <span>音频延迟 (OFFSET)</span>
+              <span>Slide 时机</span>
+              <span className="font-black tabular-nums text-sky-300">
+                {settings.slideTiming > 0
+                  ? `+${settings.slideTiming.toFixed(1)}`
+                  : settings.slideTiming.toFixed(1)}
+              </span>
+            </span>
+            <input
+              type="range"
+              min={-1}
+              max={1}
+              step={0.1}
+              value={settings.slideTiming}
+              onChange={(event) =>
+                updateSettings({
+                  slideTiming: Number(event.target.value),
+                })
+              }
+              className="accent-sky-400"
+            />
+          </label>
+
+          <label className="flex flex-col gap-1 text-xs">
+            <span className="flex items-center justify-between text-slate-400">
+              <span>音频延迟</span>
               <span className="font-black tabular-nums text-amber-300">
                 {settings.audioOffsetMs >= 0
                   ? `+${settings.audioOffsetMs}ms`
@@ -523,7 +653,7 @@ export default function ArcadePlayer() {
 
           <label className="flex flex-col gap-1 text-xs">
             <span className="flex items-center justify-between text-slate-400">
-              <span>背景暗度 (DIM)</span>
+              <span>背景暗度</span>
               <span className="font-black tabular-nums text-slate-200">
                 {Math.round(settings.bgDim * 100)}%
               </span>
@@ -539,7 +669,7 @@ export default function ArcadePlayer() {
                   bgDim: Number(event.target.value),
                 })
               }
-              className="accent-pink-400"
+              className="accent-slate-300"
             />
           </label>
 
@@ -570,6 +700,243 @@ export default function ArcadePlayer() {
             </div>
           </div>
         </div>
+
+        {/* Maimai DX Cabinet Display Settings (机台表示设定) */}
+        {showDisplaySettings && (
+          <div className="mt-4 space-y-3 rounded-xl border border-pink-400/25 bg-[#07111F]/90 p-4">
+            <div className="flex items-center justify-between">
+              <p className="text-xs font-black tracking-[0.22em] text-pink-300">
+                MAIMAI DX DISPLAY SETTINGS · 机台显示设置
+              </p>
+              <button
+                type="button"
+                onClick={() => updateSettings(DEFAULT_ARCADE_SETTINGS)}
+                className="text-[11px] font-bold text-slate-400 hover:text-white"
+              >
+                恢复默认
+              </button>
+            </div>
+
+            <div className="grid gap-3 md:grid-cols-2 lg:grid-cols-3">
+              {/* 画面中央表示 */}
+              <div className="space-y-1.5">
+                <p className="text-[11px] font-bold text-slate-400">
+                  画面中央表示 (CENTER)
+                </p>
+                <div className="flex flex-wrap gap-1.5">
+                  {(
+                    [
+                      { id: "off", label: "OFF" },
+                      { id: "combo", label: "COMBO" },
+                      { id: "achievement-plus", label: "达成率+" },
+                      { id: "achievement-minus", label: "达成率-" },
+                      { id: "combo-ach", label: "COMBO+达成率" },
+                    ] as { id: CenterDisplayMode; label: string }[]
+                  ).map((item) => (
+                    <button
+                      key={item.id}
+                      type="button"
+                      onClick={() =>
+                        updateSettings({ centerDisplay: item.id })
+                      }
+                      className={`rounded-lg border px-2.5 py-1 text-[11px] font-bold transition ${
+                        settings.centerDisplay === item.id
+                          ? "border-amber-300 bg-amber-400/20 text-amber-200"
+                          : "border-white/10 bg-white/5 text-slate-400 hover:bg-white/10"
+                      }`}
+                    >
+                      {item.label}
+                    </button>
+                  ))}
+                </div>
+              </div>
+
+              {/* 判定表示 */}
+              <div className="space-y-1.5">
+                <p className="text-[11px] font-bold text-slate-400">
+                  判定表示 (JUDGE DISPLAY)
+                </p>
+                <div className="flex flex-wrap gap-1.5">
+                  {(
+                    [
+                      { id: "type-1a", label: "1-A 仅判定" },
+                      { id: "type-2a", label: "2-A 判定+F/L" },
+                      { id: "type-3a", label: "3-A 仅非完美" },
+                      { id: "off", label: "OFF" },
+                    ] as { id: JudgeDisplayMode; label: string }[]
+                  ).map((item) => (
+                    <button
+                      key={item.id}
+                      type="button"
+                      onClick={() =>
+                        updateSettings({ judgeDisplay: item.id })
+                      }
+                      className={`rounded-lg border px-2.5 py-1 text-[11px] font-bold transition ${
+                        settings.judgeDisplay === item.id
+                          ? "border-pink-300 bg-pink-400/20 text-pink-200"
+                          : "border-white/10 bg-white/5 text-slate-400 hover:bg-white/10"
+                      }`}
+                    >
+                      {item.label}
+                    </button>
+                  ))}
+                </div>
+              </div>
+
+              {/* 判定表示位置 */}
+              <div className="space-y-1.5">
+                <p className="text-[11px] font-bold text-slate-400">
+                  判定表示位置 (POSITION)
+                </p>
+                <div className="flex flex-wrap gap-1.5">
+                  {(
+                    [
+                      { id: "inner", label: "内圈" },
+                      { id: "ring", label: "判定线" },
+                      { id: "outer", label: "外圈" },
+                    ] as { id: JudgePositionMode; label: string }[]
+                  ).map((item) => (
+                    <button
+                      key={item.id}
+                      type="button"
+                      onClick={() =>
+                        updateSettings({ judgePosition: item.id })
+                      }
+                      className={`rounded-lg border px-2.5 py-1 text-[11px] font-bold transition ${
+                        settings.judgePosition === item.id
+                          ? "border-cyan-300 bg-cyan-400/20 text-cyan-200"
+                          : "border-white/10 bg-white/5 text-slate-400 hover:bg-white/10"
+                      }`}
+                    >
+                      {item.label}
+                    </button>
+                  ))}
+                </div>
+              </div>
+
+              {/* 判定环与 Touch 感应线 */}
+              <div className="space-y-1.5">
+                <p className="text-[11px] font-bold text-slate-400">
+                  判定环与感应线 (GUIDE LINE)
+                </p>
+                <div className="flex flex-wrap gap-1.5">
+                  {(
+                    [
+                      { id: "default", label: "标准" },
+                      { id: "simple", label: "极简" },
+                      { id: "sensor", label: "显示完整感应区" },
+                    ] as { id: GuideStyleMode; label: string }[]
+                  ).map((item) => (
+                    <button
+                      key={item.id}
+                      type="button"
+                      onClick={() =>
+                        updateSettings({ guideStyle: item.id })
+                      }
+                      className={`rounded-lg border px-2.5 py-1 text-[11px] font-bold transition ${
+                        settings.guideStyle === item.id
+                          ? "border-cyan-300 bg-cyan-400/20 text-cyan-200"
+                          : "border-white/10 bg-white/5 text-slate-400 hover:bg-white/10"
+                      }`}
+                    >
+                      {item.label}
+                    </button>
+                  ))}
+                </div>
+              </div>
+
+              {/* 音符大小 */}
+              <div className="space-y-1.5">
+                <p className="text-[11px] font-bold text-slate-400">
+                  音符大小 (NOTE SIZE)
+                </p>
+                <div className="flex flex-wrap gap-1.5">
+                  {(
+                    [
+                      { id: "s", label: "小 (S)" },
+                      { id: "m", label: "标准 (M)" },
+                      { id: "l", label: "大 (L)" },
+                    ] as { id: NoteSizeMode; label: string }[]
+                  ).map((item) => (
+                    <button
+                      key={item.id}
+                      type="button"
+                      onClick={() =>
+                        updateSettings({ noteSize: item.id })
+                      }
+                      className={`rounded-lg border px-2.5 py-1 text-[11px] font-bold transition ${
+                        settings.noteSize === item.id
+                          ? "border-emerald-300 bg-emerald-400/20 text-emerald-200"
+                          : "border-white/10 bg-white/5 text-slate-400 hover:bg-white/10"
+                      }`}
+                    >
+                      {item.label}
+                    </button>
+                  ))}
+                </div>
+              </div>
+
+              {/* 外圈按键编号与键位显示 */}
+              <div className="space-y-1.5">
+                <p className="text-[11px] font-bold text-slate-400">
+                  外圈按键编号 (BEZEL LABELS)
+                </p>
+                <div className="flex flex-wrap gap-1.5">
+                  {[
+                    { value: true, label: "显示 1-8 / 键位" },
+                    { value: false, label: "隐藏（纯机台）" },
+                  ].map((item) => (
+                    <button
+                      key={String(item.value)}
+                      type="button"
+                      onClick={() =>
+                        updateSettings({ showButtonLabels: item.value })
+                      }
+                      className={`rounded-lg border px-2.5 py-1 text-[11px] font-bold transition ${
+                        settings.showButtonLabels === item.value
+                          ? "border-cyan-300 bg-cyan-400/20 text-cyan-200"
+                          : "border-white/10 bg-white/5 text-slate-400 hover:bg-white/10"
+                      }`}
+                    >
+                      {item.label}
+                    </button>
+                  ))}
+                </div>
+              </div>
+
+              {/* 云蝶/希沃白板 1:1 实体尺寸比例 */}
+              <div className="space-y-1.5 md:col-span-2 lg:col-span-3">
+                <p className="text-[11px] font-bold text-slate-400">
+                  白板全屏 1:1 物理比例（按舞萌 52cm 内屏 / 70.3cm 外框等比换算）
+                </p>
+                <div className="flex flex-wrap gap-1.5">
+                  {(
+                    [
+                      { id: "86in", label: "86寸云蝶/希沃 1:1 (65.6vh)" },
+                      { id: "75in", label: "75寸教室平板 1:1 (75.3vh)" },
+                      { id: "auto", label: "通用自适应 (72vh)" },
+                    ] as { id: BoardScaleMode; label: string }[]
+                  ).map((item) => (
+                    <button
+                      key={item.id}
+                      type="button"
+                      onClick={() =>
+                        updateSettings({ boardScale: item.id })
+                      }
+                      className={`rounded-lg border px-2.5 py-1 text-[11px] font-bold transition ${
+                        settings.boardScale === item.id
+                          ? "border-amber-300 bg-amber-400/20 text-amber-200"
+                          : "border-white/10 bg-white/5 text-slate-400 hover:bg-white/10"
+                      }`}
+                    >
+                      {item.label}
+                    </button>
+                  ))}
+                </div>
+              </div>
+            </div>
+          </div>
+        )}
       </div>
 
       <ArcadeStage

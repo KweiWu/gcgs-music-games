@@ -7,6 +7,24 @@ export const JUDGMENT_WINDOWS = {
   good: 150,
 } as const;
 
+export const TOUCH_EARLY_WINDOW = 180;
+export const TOUCH_LATE_WINDOW = 280;
+
+export const TOUCH_JUDGMENT_WINDOWS = {
+  early: {
+    "critical-perfect": 65,
+    perfect: 105,
+    great: 145,
+    good: TOUCH_EARLY_WINDOW,
+  },
+  late: {
+    "critical-perfect": 90,
+    perfect: 150,
+    great: 215,
+    good: TOUCH_LATE_WINDOW,
+  },
+} as const;
+
 export type TimingBias = "fast" | "late" | null;
 
 export function calculateJudgment(
@@ -27,6 +45,38 @@ export function calculateJudgment(
   }
 
   if (offset <= JUDGMENT_WINDOWS.good) {
+    return "good";
+  }
+
+  return "miss";
+}
+
+/**
+ * Maimai DX Touch notes use an asymmetric timing window:
+ * Early up to -180ms, and a wider Late window up to +280ms (~17 frames at 60fps).
+ */
+export function calculateTouchJudgment(
+  offsetMs: number
+): Judgment {
+  const windows =
+    offsetMs < 0
+      ? TOUCH_JUDGMENT_WINDOWS.early
+      : TOUCH_JUDGMENT_WINDOWS.late;
+  const offset = Math.abs(offsetMs);
+
+  if (offset <= windows["critical-perfect"]) {
+    return "critical-perfect";
+  }
+
+  if (offset <= windows.perfect) {
+    return "perfect";
+  }
+
+  if (offset <= windows.great) {
+    return "great";
+  }
+
+  if (offset <= windows.good) {
     return "good";
   }
 
@@ -116,6 +166,49 @@ export function calculateMaimaiAchievement(
       : 0;
 
   return basePercent + bonusPercent;
+}
+
+/**
+ * Maimai DX "ACHIEVEMENT-" display: starts from max (101% with Breaks, 100%
+ * otherwise) and deducts lost score as notes are judged.
+ */
+export function calculateMaimaiMinusAchievement(
+  notes: ChartNote[],
+  judgedResults: ReadonlyMap<string, Judgment>
+): number {
+  if (notes.length === 0) return 100;
+
+  let totalBaseWeight = 0;
+  let lostBaseWeight = 0;
+  let totalBreakCount = 0;
+  let lostBreakBonus = 0;
+
+  for (const note of notes) {
+    const weight = getNoteWeight(note);
+    totalBaseWeight += weight;
+
+    if (note.isBreak) {
+      totalBreakCount += 1;
+    }
+
+    const judgment = judgedResults.get(note.id);
+    if (!judgment) continue;
+
+    if (note.isBreak) {
+      lostBaseWeight += weight * (1 - BREAK_BASE_RATIO[judgment]);
+      lostBreakBonus += 1 - BREAK_BONUS_RATIO[judgment];
+    } else {
+      lostBaseWeight += weight * (1 - BASE_RATIO[judgment]);
+    }
+  }
+
+  const maxPercent = totalBreakCount > 0 ? 101 : 100;
+  const lostBasePercent =
+    totalBaseWeight > 0 ? (lostBaseWeight / totalBaseWeight) * 100 : 0;
+  const lostBonusPercent =
+    totalBreakCount > 0 ? (lostBreakBonus / totalBreakCount) * 1 : 0;
+
+  return Math.max(0, maxPercent - lostBasePercent - lostBonusPercent);
 }
 
 export function getMaimaiRank(achievement: number): MaimaiRank {

@@ -42,45 +42,86 @@ export interface SlideProgress {
  * 相邻按键之间的圆心角为 45 度。
  */
 export const SLIDE_ZONES: Record<ZoneId, SlidePoint> = {
-  // 外圈按键判定点 A1–A8（12 点右侧起顺时针，精准落在 r=38.8 判定环上）
-  A1: { x: 64.85, y: 14.15 },
-  A2: { x: 85.85, y: 35.15 },
-  A3: { x: 85.85, y: 64.85 },
-  A4: { x: 64.85, y: 85.85 },
-  A5: { x: 35.15, y: 85.85 },
-  A6: { x: 14.15, y: 64.85 },
-  A7: { x: 14.15, y: 35.15 },
-  A8: { x: 35.15, y: 14.15 },
-  // 内圈触控区 B1–B8（与 A1–A8 同角度）
-  B1: { x: 58, y: 30 },
-  B2: { x: 70, y: 42 },
-  B3: { x: 70, y: 58 },
-  B4: { x: 58, y: 70 },
-  B5: { x: 42, y: 70 },
-  B6: { x: 30, y: 58 },
-  B7: { x: 30, y: 42 },
-  B8: { x: 42, y: 30 },
-  // 外圈边界触控区 D1–D8（12 点起顺时针，位于相邻 A 键之间）
-  D1: { x: 50, y: 9 },
-  D2: { x: 79, y: 21 },
-  D3: { x: 91, y: 50 },
-  D4: { x: 79, y: 79 },
-  D5: { x: 50, y: 91 },
-  D6: { x: 21, y: 79 },
-  D7: { x: 9, y: 50 },
-  D8: { x: 21, y: 21 },
-  // 内圈边界触控区 E1–E8（与 D1–D8 同角度）
-  E1: { x: 50, y: 26 },
-  E2: { x: 67, y: 33 },
-  E3: { x: 74, y: 50 },
-  E4: { x: 67, y: 67 },
-  E5: { x: 50, y: 74 },
-  E6: { x: 33, y: 67 },
-  E7: { x: 26, y: 50 },
-  E8: { x: 33, y: 33 },
-  // 中心区 C
+  // 外圈按键判定点 A1–A8（12 点右侧起顺时针，精准落在 r=36.8 的 52cm 内屏判定环上）
+  A1: { x: 64.08, y: 16.0 },
+  A2: { x: 84.0, y: 35.92 },
+  A3: { x: 84.0, y: 64.08 },
+  A4: { x: 64.08, y: 84.0 },
+  A5: { x: 35.92, y: 84.0 },
+  A6: { x: 16.0, y: 64.08 },
+  A7: { x: 16.0, y: 35.92 },
+  A8: { x: 35.92, y: 16.0 },
+  // 内圈八边形感应区 B1–B8（r = 16.4，与 A1–A8 同角度）
+  B1: { x: 56.28, y: 34.85 },
+  B2: { x: 65.15, y: 43.72 },
+  B3: { x: 65.15, y: 56.28 },
+  B4: { x: 56.28, y: 65.15 },
+  B5: { x: 43.72, y: 65.15 },
+  B6: { x: 34.85, y: 56.28 },
+  B7: { x: 34.85, y: 43.72 },
+  B8: { x: 43.72, y: 34.85 },
+  // 外圈边界扇形感应区 D1–D8（r = 31.8，12 点起顺时针位于相邻 A 区之间）
+  D1: { x: 50, y: 18.2 },
+  D2: { x: 72.49, y: 27.51 },
+  D3: { x: 81.8, y: 50 },
+  D4: { x: 72.49, y: 72.49 },
+  D5: { x: 50, y: 81.8 },
+  D6: { x: 27.51, y: 72.49 },
+  D7: { x: 18.2, y: 50 },
+  D8: { x: 27.51, y: 27.51 },
+  // 中圈菱形/方形感应区 E1–E8（r = 23.4，与 D1–D8 同角度）
+  E1: { x: 50, y: 26.6 },
+  E2: { x: 66.55, y: 33.45 },
+  E3: { x: 73.4, y: 50 },
+  E4: { x: 66.55, y: 66.55 },
+  E5: { x: 50, y: 73.4 },
+  E6: { x: 33.45, y: 66.55 },
+  E7: { x: 26.6, y: 50 },
+  E8: { x: 33.45, y: 33.45 },
+  // 中心八边形感应区 C（C1/C2）
   C: { x: 50, y: 50 },
 };
+
+/**
+ * Maps an arena point (0..100%) to the official maimai DX sensor region
+ * (C, B1-B8, E1-E8, A1-A8, D1-D8) using the concentric ring geometry.
+ */
+export function getSensorZoneAtPoint(point: SlidePoint): ZoneId | null {
+  const dx = point.x - 50;
+  const dy = point.y - 50;
+  const r = Math.hypot(dx, dy);
+
+  if (r > 43) return null;
+  if (r <= 9.5) return "C";
+
+  // Clockwise degrees from 12 o'clock: [0, 360)
+  const cwDeg = ((Math.atan2(dy, dx) * 180) / Math.PI + 90 + 360) % 360;
+
+  // Inner B1-B8 ring (octagons centered at 22.5 + k*45 deg)
+  if (r <= 21) {
+    const idx = Math.floor(cwDeg / 45) % 8;
+    return `B${idx + 1}` as ZoneId;
+  }
+
+  // Mid E1-E8 ring (diamonds/squares centered at k*45 deg)
+  if (r <= 27.5) {
+    const shifted = (cwDeg + 22.5) % 360;
+    const idx = Math.floor(shifted / 45) % 8;
+    const angleDist = Math.abs((shifted % 45) - 22.5);
+    if (angleDist <= 14) {
+      return `E${idx + 1}` as ZoneId;
+    }
+    const bIdx = Math.floor(cwDeg / 45) % 8;
+    return `B${bIdx + 1}` as ZoneId;
+  }
+
+  // Outer 16-wedge ring alternating D1 (0 deg), A1 (22.5 deg), D2 (45 deg)...
+  const sector16 = Math.floor(((cwDeg + 11.25) % 360) / 22.5);
+  if (sector16 % 2 === 0) {
+    return `D${sector16 / 2 + 1}` as ZoneId;
+  }
+  return `A${Math.floor(sector16 / 2) + 1}` as ZoneId;
+}
 
 function buildSegment(
   from: ZoneId,

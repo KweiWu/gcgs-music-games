@@ -23,12 +23,17 @@ import { GameClock } from "@/lib/arcade/engine/game-clock";
 import {
   calculateJudgment,
   calculateMaimaiAchievement,
+  calculateMaimaiMinusAchievement,
+  calculateTouchJudgment,
   getEachNoteIds,
   getMaimaiRank,
   getTimingBias,
+  TOUCH_EARLY_WINDOW,
+  TOUCH_LATE_WINDOW,
   type TimingBias,
 } from "@/lib/arcade/engine/judgment-engine";
 import {
+  getSensorZoneAtPoint,
   getSlidePath,
   getSlideProgress,
   getSlideSamplePoints,
@@ -37,20 +42,178 @@ import {
 } from "@/lib/arcade/engine/slide-engine";
 
 export type KeyPreset = "ring" | "rows";
+export type CenterDisplayMode =
+  | "off"
+  | "combo"
+  | "achievement-plus"
+  | "achievement-minus"
+  | "combo-ach";
+export type JudgeDisplayMode = "type-1a" | "type-2a" | "type-3a" | "off";
+export type JudgePositionMode = "inner" | "ring" | "outer";
+export type GuideStyleMode = "default" | "simple" | "sensor";
+export type NoteSizeMode = "s" | "m" | "l";
+export type BoardScaleMode = "86in" | "75in" | "auto";
 
 export interface ArcadeSettings {
-  noteSpeed: number;
+  noteSpeed: number; // 1.0..10.0 (step 0.25), 10.5 = SONIC
+  touchSpeed: number; // 1.0..10.0 (step 0.25), 10.5 = SONIC
+  slideTiming: number; // -1.0..+1.0 (step 0.1), default 0.0
   audioOffsetMs: number;
   bgDim: number;
   keyPreset: KeyPreset;
+  // Maimai DX cabinet Display Settings (表示設定)
+  centerDisplay: CenterDisplayMode;
+  judgeDisplay: JudgeDisplayMode;
+  judgePosition: JudgePositionMode;
+  guideStyle: GuideStyleMode;
+  noteSize: NoteSizeMode;
+  showButtonLabels: boolean;
+  boardScale: BoardScaleMode;
 }
 
+export const SONIC_SPEED_VALUE = 10.5;
+
 export const DEFAULT_ARCADE_SETTINGS: ArcadeSettings = {
-  noteSpeed: 5.0,
+  noteSpeed: 6.5,
+  touchSpeed: 6.0,
+  slideTiming: 0.0,
   audioOffsetMs: 0,
   bgDim: 0.75,
   keyPreset: "ring",
+  centerDisplay: "combo",
+  judgeDisplay: "type-2a",
+  judgePosition: "ring",
+  guideStyle: "default",
+  noteSize: "m",
+  showButtonLabels: true,
+  boardScale: "86in",
 };
+
+/**
+ * Maimai DX constant-speed two-phase note timing model:
+ * T ≈ 4400 / v (SONIC ≈ 260ms).
+ * Phase 1 (scaleRatio): note scales up at inner spawn ring without moving.
+ * Phase 2 (1 - scaleRatio): note flies at constant speed to the judgment line.
+ */
+export function getSpeedTiming(speed: number): {
+  totalMs: number;
+  scaleRatio: number;
+} {
+  if (speed >= SONIC_SPEED_VALUE) {
+    return { totalMs: 260, scaleRatio: 0.08 };
+  }
+  const safeSpeed = Math.max(1, speed);
+  return {
+    totalMs: Math.round(4400 / safeSpeed),
+    scaleRatio: 0.25,
+  };
+}
+
+function getTwoPhaseApproach(
+  frameTime: number,
+  targetTime: number,
+  totalMs: number,
+  scaleRatio: number
+): { radius: number; scale: number; visible: boolean } {
+  const spawnTime = targetTime - totalMs;
+  if (frameTime < spawnTime) {
+    return { radius: 0.22, scale: 0.15, visible: false };
+  }
+
+  const raw = Math.max(
+    0,
+    Math.min(1, (frameTime - spawnTime) / Math.max(1, totalMs))
+  );
+
+  if (raw < scaleRatio) {
+    const t = scaleRatio > 0 ? raw / scaleRatio : 1;
+    return {
+      radius: 0.22,
+      scale: 0.15 + t * 0.85,
+      visible: true,
+    };
+  }
+
+  const moveT = (raw - scaleRatio) / Math.max(0.01, 1 - scaleRatio);
+  return {
+    radius: 0.22 + moveT * 0.78,
+    scale: 1,
+    visible: true,
+  };
+}
+
+const NOTE_SIZE_SCALE: Record<NoteSizeMode, number> = {
+  s: 0.84,
+  m: 1,
+  l: 1.18,
+};
+
+function regularOctagonPoints(cx: number, cy: number, r: number): string {
+  const pts: string[] = [];
+  for (let i = 0; i < 8; i += 1) {
+    const rad = ((22.5 + i * 45) * Math.PI) / 180;
+    pts.push(
+      `${(cx + r * Math.cos(rad)).toFixed(2)},${(cy + r * Math.sin(rad)).toFixed(2)}`
+    );
+  }
+  return pts.join(" ");
+}
+
+function diamondOrSquarePoints(
+  cx: number,
+  cy: number,
+  r: number,
+  isSquare: boolean
+): string {
+  const offset = isSquare ? 45 : 0;
+  const pts: string[] = [];
+  for (let i = 0; i < 4; i += 1) {
+    const rad = ((offset + i * 90) * Math.PI) / 180;
+    pts.push(
+      `${(cx + r * Math.cos(rad)).toFixed(2)},${(cy + r * Math.sin(rad)).toFixed(2)}`
+    );
+  }
+  return pts.join(" ");
+}
+
+const SENSOR_OUTER_WEDGES = Array.from({ length: 16 }, (_, idx) => {
+  const centerDeg = -90 + idx * 22.5;
+  const isD = idx % 2 === 0;
+  const num = isD ? idx / 2 + 1 : Math.floor(idx / 2) + 1;
+  const id = `${isD ? "D" : "A"}${num}` as ZoneId;
+  const rad = (centerDeg * Math.PI) / 180;
+  return {
+    id,
+    path: describeArcSector(50, 50, 25.5, 36.8, centerDeg - 11.25, centerDeg + 11.25),
+    labelX: 50 + 31.8 * Math.cos(rad),
+    labelY: 50 + 31.8 * Math.sin(rad),
+  };
+});
+
+const SENSOR_E_SHAPES = Array.from({ length: 8 }, (_, idx) => {
+  const id = `E${idx + 1}` as ZoneId;
+  const pt = SLIDE_ZONES[id];
+  const isSquare = idx % 2 === 1;
+  return {
+    id,
+    points: diamondOrSquarePoints(pt.x, pt.y, isSquare ? 5.6 : 5.4, isSquare),
+    labelX: pt.x,
+    labelY: pt.y,
+  };
+});
+
+const SENSOR_B_SHAPES = Array.from({ length: 8 }, (_, idx) => {
+  const id = `B${idx + 1}` as ZoneId;
+  const pt = SLIDE_ZONES[id];
+  return {
+    id,
+    points: regularOctagonPoints(pt.x, pt.y, 6.2),
+    labelX: pt.x,
+    labelY: pt.y,
+  };
+});
+
+const SENSOR_C_OCTAGON = regularOctagonPoints(50, 50, 7.6);
 
 const OUTER_ZONE_IDS: ZoneId[] = [
   "A1",
@@ -147,6 +310,10 @@ function describeArcSector(
   ].join(" ");
 }
 
+// 1:1 maimai DX cabinet outer ring proportions (outer diameter = 70.3 cm = 100 units):
+// - Inner circular touch screen (52.0 cm): r = 37.0
+// - Glass transition bezel (52.0 -> 58.3 cm): r = 37.0..41.5
+// - 8 physical arc buttons (58.3 -> 70.3 cm): r = 41.5..49.6, width ~15.5 cm (±15.5°), gap ~7.8 cm (14°)
 const OUTER_BEZEL_SECTORS = OUTER_ZONE_IDS.map((id, index) => {
   const centerDeg = -67.5 + index * 45;
   const rad = (centerDeg * Math.PI) / 180;
@@ -154,11 +321,11 @@ const OUTER_BEZEL_SECTORS = OUTER_ZONE_IDS.map((id, index) => {
     id,
     num: index + 1,
     centerDeg,
-    path: describeArcSector(50, 50, 39.2, 49.4, centerDeg - 21, centerDeg + 21),
-    labelX: 50 + 44.3 * Math.cos(rad),
-    labelY: 50 + 44.3 * Math.sin(rad),
-    dotX: 50 + 38.8 * Math.cos(rad),
-    dotY: 50 + 38.8 * Math.sin(rad),
+    path: describeArcSector(50, 50, 41.5, 49.6, centerDeg - 15.5, centerDeg + 15.5),
+    labelX: 50 + 45.55 * Math.cos(rad),
+    labelY: 50 + 45.55 * Math.sin(rad),
+    dotX: 50 + 36.8 * Math.cos(rad),
+    dotY: 50 + 36.8 * Math.sin(rad),
   };
 });
 
@@ -330,8 +497,11 @@ export default function ArcadeStage({
   } = chartData;
 
   const effectiveOffset = ACTIVE_CHART.offset + settings.audioOffsetMs;
-  const approachTime = Math.max(350, Math.round(6000 / settings.noteSpeed));
-  const touchApproachTime = Math.min(950, Math.round(approachTime * 0.72));
+  const tapTiming = getSpeedTiming(settings.noteSpeed);
+  const touchTiming = getSpeedTiming(settings.touchSpeed);
+  const approachTime = tapTiming.totalMs;
+  const touchApproachTime = touchTiming.totalMs;
+  const slideTimingOffsetMs = Math.round(settings.slideTiming * 200);
   const keyMap = KEY_MAPS[settings.keyPreset];
   const keyLabels = KEY_LABELS[settings.keyPreset];
 
@@ -356,6 +526,9 @@ export default function ArcadeStage({
   const [judgments, setJudgments] =
     useState<Record<Judgment, number>>(INITIAL_JUDGMENTS);
   const [achievement, setAchievement] = useState(0);
+  const [minusAchievement, setMinusAchievement] = useState(() =>
+    PLAYABLE_NOTES.some((note) => note.isBreak) ? 101 : 100
+  );
   const [fastCount, setFastCount] = useState(0);
   const [lateCount, setLateCount] = useState(0);
   const [hitEffects, setHitEffects] = useState<HitEffect[]>([]);
@@ -386,6 +559,15 @@ export default function ArcadeStage({
   const pressedSourcesRef = useRef(
     new Map<ZoneId, Set<string>>()
   );
+
+  // Active touchscreen/mouse pointer coordinates on the arena (0..100%)
+  // used for maimai-style pre-touch resting-hand auto-hit on Touch notes.
+  const activeTouchPointsRef = useRef(
+    new Map<number, { x: number; y: number }>()
+  );
+
+  // Maps pointerId -> Touch Hold zone started directly on the arena.
+  const pointerTouchHoldZonesRef = useRef(new Map<number, ZoneId>());
 
   const countdownTimerRef = useRef<number | null>(null);
   const countdownRemainingRef = useRef(3);
@@ -438,6 +620,8 @@ export default function ArcadeStage({
   // Clear all keyboard and pointer input sources.
   const clearPressedSources = useCallback(() => {
     pressedSourcesRef.current.clear();
+    activeTouchPointsRef.current.clear();
+    pointerTouchHoldZonesRef.current.clear();
     setActiveZones([]);
   }, []);
 
@@ -486,6 +670,12 @@ export default function ArcadeStage({
           judgedResultsRef.current
         )
       );
+      setMinusAchievement(
+        calculateMaimaiMinusAchievement(
+          PLAYABLE_NOTES,
+          judgedResultsRef.current
+        )
+      );
 
       if (bias === "fast") {
         setFastCount((value) => value + 1);
@@ -525,6 +715,12 @@ export default function ArcadeStage({
       judgedResultsRef.current.set(noteId, "miss");
       setAchievement(
         calculateMaimaiAchievement(
+          PLAYABLE_NOTES,
+          judgedResultsRef.current
+        )
+      );
+      setMinusAchievement(
+        calculateMaimaiMinusAchievement(
           PLAYABLE_NOTES,
           judgedResultsRef.current
         )
@@ -700,9 +896,11 @@ export default function ArcadeStage({
           exact: note.zone === zone,
           offset: chartTime - note.time,
         }))
-        .filter(
-          (item) =>
-            Math.abs(item.offset) <= JUDGMENT_WINDOW
+        .filter((item) =>
+          item.note.type === "touch"
+            ? item.offset >= -TOUCH_EARLY_WINDOW &&
+              item.offset <= TOUCH_LATE_WINDOW
+            : Math.abs(item.offset) <= JUDGMENT_WINDOW
         )
         .sort((a, b) => {
           if (a.exact !== b.exact) return a.exact ? -1 : 1;
@@ -714,7 +912,10 @@ export default function ArcadeStage({
       if (!candidate) return;
 
       const { note, offset } = candidate;
-      const judgment = calculateJudgment(offset);
+      const judgment =
+        note.type === "touch"
+          ? calculateTouchJudgment(offset)
+          : calculateJudgment(offset);
 
       if (judgment === "miss") return;
 
@@ -903,6 +1104,9 @@ export default function ArcadeStage({
     setCombo(0);
     setMaxCombo(0);
     setAchievement(0);
+    setMinusAchievement(
+      PLAYABLE_NOTES.some((note) => note.isBreak) ? 101 : 100
+    );
     setFastCount(0);
     setLateCount(0);
     setHitEffects([]);
@@ -1068,12 +1272,45 @@ export default function ArcadeStage({
         }
       }
 
-      // Automatic Touch MISS.
+      // Automatic Touch MISS + pre-touch resting-hand auto-hit.
       for (const note of TOUCH_NOTES) {
-        if (
-          !judgedNotesRef.current.has(note.id) &&
-          chartTime > note.time + JUDGMENT_WINDOW
-        ) {
+        if (judgedNotesRef.current.has(note.id)) continue;
+
+        const offset = chartTime - note.time;
+
+        // If a finger/palm is already resting on or sweeping over this Touch
+        // zone, trigger CRITICAL PERFECT right as it arrives (maimai DX style).
+        if (offset >= -55 && offset <= TOUCH_LATE_WINDOW) {
+          let hitByActivePointer = false;
+          for (const pt of activeTouchPointsRef.current.values()) {
+            if (
+              getSensorZoneAtPoint(pt) === note.zone ||
+              isPointNearZone(pt, note.zone, 16)
+            ) {
+              hitByActivePointer = true;
+              break;
+            }
+          }
+
+          if (hitByActivePointer) {
+            const touchJudge = calculateTouchJudgment(offset);
+            if (touchJudge !== "miss") {
+              clock.playTouchSe(Boolean(note.isFirework));
+              judgedNotesRef.current.add(note.id);
+              setLastInput(note.zone);
+              registerHit(
+                note.id,
+                note.zone,
+                touchJudge,
+                offset,
+                Boolean(note.isFirework)
+              );
+              continue;
+            }
+          }
+        }
+
+        if (chartTime > note.time + TOUCH_LATE_WINDOW) {
           judgedNotesRef.current.add(note.id);
           registerMiss(note.id, note.zone);
         }
@@ -1183,6 +1420,7 @@ export default function ArcadeStage({
     TOTAL_NOTES,
     status,
     clock,
+    registerHit,
     registerMiss,
     completeHold,
     failHold,
@@ -1214,6 +1452,14 @@ export default function ArcadeStage({
       event.currentTarget.setPointerCapture(event.pointerId);
     }
 
+    const rect = arenaRef.current?.getBoundingClientRect();
+    if (rect && rect.width > 0 && rect.height > 0) {
+      activeTouchPointsRef.current.set(event.pointerId, {
+        x: ((event.clientX - rect.left) / rect.width) * 100,
+        y: ((event.clientY - rect.top) / rect.height) * 100,
+      });
+    }
+
     pressZone(zone, `pointer:${event.pointerId}`);
   };
 
@@ -1224,12 +1470,16 @@ export default function ArcadeStage({
     event.preventDefault();
     event.stopPropagation();
 
+    activeTouchPointsRef.current.delete(event.pointerId);
     releaseZone(zone, `pointer:${event.pointerId}`);
   };
 
   // Check if a pointer at arena percentage coordinates hits any Touch note
   // or completes an active Slide endpoint.
-  const triggerTouchAtPoint = (point: { x: number; y: number }) => {
+  const triggerTouchAtPoint = (
+    point: { x: number; y: number },
+    isPointerDown = false
+  ) => {
     if (statusRef.current !== "playing") return;
 
     const chartTime = clock.getTimeMs() - effectiveOffset;
@@ -1238,11 +1488,20 @@ export default function ArcadeStage({
       if (judgedNotesRef.current.has(note.id)) continue;
 
       const offset = chartTime - note.time;
-      if (Math.abs(offset) > JUDGMENT_WINDOW) continue;
+      if (offset < -TOUCH_EARLY_WINDOW || offset > TOUCH_LATE_WINDOW) continue;
 
-      if (!isPointNearZone(point, note.zone, 18)) continue;
+      if (
+        getSensorZoneAtPoint(point) !== note.zone &&
+        !isPointNearZone(point, note.zone, 16)
+      ) {
+        continue;
+      }
 
-      const judgment = calculateJudgment(offset);
+      // On move/pre-touch, wait until the note enters the Critical window
+      // instead of prematurely awarding a FAST GOOD while resting a hand.
+      if (!isPointerDown && offset < -55) continue;
+
+      const judgment = calculateTouchJudgment(offset);
       if (judgment === "miss") continue;
 
       clock.playTouchSe(Boolean(note.isFirework));
@@ -1279,7 +1538,7 @@ export default function ArcadeStage({
     }
   };
 
-  // Allow direct tapping on any Touch zone (A/B/C/D/E) anywhere on the arena.
+  // Allow direct tapping on any Touch zone (A/B/C/D/E) or Touch Hold anywhere on the arena.
   const handleArenaPointerDown = (
     event: PointerEvent<HTMLDivElement>
   ) => {
@@ -1290,10 +1549,48 @@ export default function ArcadeStage({
     const rect = arenaRef.current?.getBoundingClientRect();
     if (!rect || rect.width <= 0 || rect.height <= 0) return;
 
-    triggerTouchAtPoint({
+    const point = {
       x: ((event.clientX - rect.left) / rect.width) * 100,
       y: ((event.clientY - rect.top) / rect.height) * 100,
-    });
+    };
+
+    activeTouchPointsRef.current.set(event.pointerId, point);
+    triggerTouchAtPoint(point, true);
+
+    // Also allow starting inner Touch Holds (B/D/E/C) directly on touchscreen.
+    const chartTime = clock.getTimeMs() - effectiveOffset;
+    for (const note of HOLD_NOTES) {
+      if (
+        judgedNotesRef.current.has(note.id) ||
+        activeHoldsRef.current.has(note.id)
+      ) {
+        continue;
+      }
+
+      const offset = chartTime - note.time;
+      if (offset < -TOUCH_EARLY_WINDOW || offset > TOUCH_LATE_WINDOW) continue;
+      if (
+        getSensorZoneAtPoint(point) !== note.zone &&
+        !isPointNearZone(point, note.zone, 16)
+      ) {
+        continue;
+      }
+
+      pointerTouchHoldZonesRef.current.set(event.pointerId, note.zone);
+      pressZone(note.zone, `arena-pointer:${event.pointerId}`);
+      break;
+    }
+  };
+
+  const handleArenaPointerUp = (
+    event: PointerEvent<HTMLDivElement>
+  ) => {
+    activeTouchPointsRef.current.delete(event.pointerId);
+    const holdZone = pointerTouchHoldZonesRef.current.get(event.pointerId);
+    if (holdZone) {
+      pointerTouchHoldZonesRef.current.delete(event.pointerId);
+      releaseZone(holdZone, `arena-pointer:${event.pointerId}`);
+    }
   };
 
   // Track pointer movement across the entire arena.
@@ -1314,28 +1611,39 @@ export default function ArcadeStage({
     };
 
     if (event.buttons > 0 || event.pointerType === "touch") {
-      triggerTouchAtPoint(point);
+      activeTouchPointsRef.current.set(event.pointerId, point);
+      triggerTouchAtPoint(point, false);
     }
   };
 
   const achievementText = achievement.toFixed(4);
+  const minusAchievementText = minusAchievement.toFixed(4);
   const rank = getMaimaiRank(achievement);
+  const noteSizeScale = NOTE_SIZE_SCALE[settings.noteSize];
 
   // Notes currently visible on the radial track.
   const displayNotes = PLAYABLE_NOTES.filter((note) => {
     if (judgedNotesRef.current.has(note.id)) return false;
 
     const noteApproach =
-      note.type === "touch" ? touchApproachTime : approachTime;
+      note.type === "touch" ||
+      (note.type === "hold" && !note.zone.startsWith("A"))
+        ? touchApproachTime
+        : note.type === "slide"
+          ? Math.max(approachTime, approachTime - slideTimingOffsetMs)
+          : approachTime;
 
     const visibleEnd =
       note.type === "hold" || note.type === "slide"
         ? note.time + note.duration
         : note.time;
 
+    const lateVisibleWindow =
+      note.type === "touch" ? TOUCH_LATE_WINDOW : JUDGMENT_WINDOW;
+
     return (
       frameTime >= note.time - noteApproach &&
-      frameTime <= visibleEnd + JUDGMENT_WINDOW
+      frameTime <= visibleEnd + lateVisibleWindow
     );
   });
 
@@ -1346,6 +1654,13 @@ export default function ArcadeStage({
     paused: "PAUSED",
     finished: "FINISHED",
   };
+
+  const fullscreenArenaSizeClass =
+    settings.boardScale === "86in"
+      ? "h-[min(65.6vh,90vw)] w-[min(65.6vh,90vw)]"
+      : settings.boardScale === "75in"
+        ? "h-[min(75.3vh,92vw)] w-[min(75.3vh,92vw)]"
+        : "h-[min(72vh,90vw)] w-[min(72vh,90vw)]";
 
   return (
     <section
@@ -1359,7 +1674,7 @@ export default function ArcadeStage({
         style={{ WebkitTouchCallout: "none" }}
         className={`relative flex touch-none select-none flex-col items-center overflow-hidden border border-white/10 bg-[#050A14] ${
           isFullscreen
-            ? "h-screen w-screen justify-end gap-3 rounded-none px-4 pb-5 pt-[20vh]"
+            ? "h-screen w-screen justify-end gap-3 rounded-none px-4 pb-6 pt-[10vh]"
             : "min-h-[600px] justify-center rounded-3xl p-4 md:min-h-[760px] md:p-6"
         }`}
       >
@@ -1512,16 +1827,145 @@ export default function ArcadeStage({
           onContextMenu={(event) => event.preventDefault()}
           onPointerDown={handleArenaPointerDown}
           onPointerMove={handleArenaPointerMove}
+          onPointerUp={handleArenaPointerUp}
+          onPointerCancel={handleArenaPointerUp}
           style={{ WebkitTouchCallout: "none" }}
           className={`relative aspect-square touch-none select-none ${
             isFullscreen
-              ? "h-[min(62vh,88vw)] w-[min(62vh,88vw)]"
+              ? fullscreenArenaSizeClass
               : "w-full max-w-[740px]"
           }`}
         >
-          {/* AstroDX / maimai DX circular screen & crisp judgment ring */}
-          <div className="pointer-events-none absolute inset-[11%] rounded-full border-[2.5px] border-white/75 bg-[#040914]/85 shadow-[0_0_48px_rgba(56,189,248,0.16),inset_0_0_40px_rgba(0,0,0,0.75)]" />
-          <div className="pointer-events-none absolute inset-[29%] rounded-full border border-white/10" />
+          {/* Outer cabinet ring bezel (58.3cm -> 70.3cm dark housing) */}
+          <div className="pointer-events-none absolute inset-[0.4%] rounded-full border border-white/15 bg-[#121824]/75 shadow-[0_0_60px_rgba(0,0,0,0.75)]" />
+          {/* Inner glass transition ring (52.0cm -> 58.3cm) */}
+          <div className="pointer-events-none absolute inset-[8.5%] rounded-full border border-slate-400/25 bg-[#090F1C]/90" />
+          {/* 1:1 maimai DX 52cm circular screen & crisp judgment ring (r = 37.0) */}
+          <div
+            className={`pointer-events-none absolute inset-[13%] rounded-full bg-[#040914]/92 shadow-[0_0_48px_rgba(56,189,248,0.16),inset_0_0_40px_rgba(0,0,0,0.75)] ${
+              settings.guideStyle === "simple"
+                ? "border border-white/45"
+                : "border-[2.5px] border-white/75"
+            }`}
+          />
+          {settings.guideStyle !== "simple" && (
+            <div className="pointer-events-none absolute inset-[30%] rounded-full border border-white/10" />
+          )}
+
+          {/* Official maimai DX 34-sensor touch map (A/B/C1-C2/D/E) */}
+          {settings.guideStyle === "sensor" && (
+            <svg
+              viewBox="0 0 100 100"
+              className="pointer-events-none absolute inset-0 z-10 h-full w-full"
+            >
+              {/* Outer 16 wedges: D1, A1, D2, A2 ... A8 */}
+              {SENSOR_OUTER_WEDGES.map((wedge) => (
+                <g key={wedge.id}>
+                  <path
+                    d={wedge.path}
+                    fill="rgba(15, 23, 42, 0.35)"
+                    stroke="rgba(148, 163, 184, 0.35)"
+                    strokeWidth="0.45"
+                  />
+                  <text
+                    x={wedge.labelX}
+                    y={wedge.labelY}
+                    textAnchor="middle"
+                    dominantBaseline="central"
+                    fill="rgba(226, 232, 240, 0.45)"
+                    fontSize="2.8"
+                    fontWeight="800"
+                  >
+                    {wedge.id}
+                  </text>
+                </g>
+              ))}
+
+              {/* Mid ring: E1-E8 diamonds & squares */}
+              {SENSOR_E_SHAPES.map((shape) => (
+                <g key={shape.id}>
+                  <polygon
+                    points={shape.points}
+                    fill="rgba(15, 23, 42, 0.45)"
+                    stroke="rgba(148, 163, 184, 0.42)"
+                    strokeWidth="0.45"
+                  />
+                  <text
+                    x={shape.labelX}
+                    y={shape.labelY}
+                    textAnchor="middle"
+                    dominantBaseline="central"
+                    fill="rgba(226, 232, 240, 0.5)"
+                    fontSize="2.5"
+                    fontWeight="800"
+                  >
+                    {shape.id}
+                  </text>
+                </g>
+              ))}
+
+              {/* Inner ring: B1-B8 octagons */}
+              {SENSOR_B_SHAPES.map((shape) => (
+                <g key={shape.id}>
+                  <polygon
+                    points={shape.points}
+                    fill="rgba(15, 23, 42, 0.45)"
+                    stroke="rgba(148, 163, 184, 0.45)"
+                    strokeWidth="0.45"
+                  />
+                  <text
+                    x={shape.labelX}
+                    y={shape.labelY}
+                    textAnchor="middle"
+                    dominantBaseline="central"
+                    fill="rgba(226, 232, 240, 0.52)"
+                    fontSize="2.6"
+                    fontWeight="800"
+                  >
+                    {shape.id}
+                  </text>
+                </g>
+              ))}
+
+              {/* Center octagon: C2 | C1 */}
+              <polygon
+                points={SENSOR_C_OCTAGON}
+                fill="rgba(15, 23, 42, 0.5)"
+                stroke="rgba(148, 163, 184, 0.5)"
+                strokeWidth="0.5"
+              />
+              <line
+                x1="50"
+                y1="42.4"
+                x2="50"
+                y2="57.6"
+                stroke="rgba(148, 163, 184, 0.45)"
+                strokeWidth="0.45"
+              />
+              <text
+                x="46.6"
+                y="50"
+                textAnchor="middle"
+                dominantBaseline="central"
+                fill="rgba(226, 232, 240, 0.52)"
+                fontSize="2.4"
+                fontWeight="800"
+              >
+                C2
+              </text>
+              <text
+                x="53.4"
+                y="50"
+                textAnchor="middle"
+                dominantBaseline="central"
+                fill="rgba(226, 232, 240, 0.52)"
+                fontSize="2.4"
+                fontWeight="800"
+              >
+                C1
+              </text>
+            </svg>
+          )}
 
           {/* 8 curved arcade bezel buttons around the outside of the judgment ring */}
           <svg
@@ -1572,30 +2016,34 @@ export default function ArcadeStage({
                     className="pointer-events-none"
                   />
                   {/* Button number & key label on the outer bezel */}
-                  <text
-                    x={sector.labelX}
-                    y={sector.labelY - 0.6}
-                    textAnchor="middle"
-                    dominantBaseline="central"
-                    fill={active ? "#07111F" : "#e2e8f0"}
-                    fontSize="3.4"
-                    fontWeight="900"
-                    className="pointer-events-none select-none"
-                  >
-                    {sector.num}
-                  </text>
-                  <text
-                    x={sector.labelX}
-                    y={sector.labelY + 2.6}
-                    textAnchor="middle"
-                    dominantBaseline="central"
-                    fill={active ? "#07111F" : "rgba(148,163,184,0.85)"}
-                    fontSize="2.1"
-                    fontWeight="700"
-                    className="pointer-events-none select-none"
-                  >
-                    {keyText}
-                  </text>
+                  {settings.showButtonLabels && (
+                    <>
+                      <text
+                        x={sector.labelX}
+                        y={sector.labelY - 0.6}
+                        textAnchor="middle"
+                        dominantBaseline="central"
+                        fill={active ? "#07111F" : "#e2e8f0"}
+                        fontSize="3.4"
+                        fontWeight="900"
+                        className="pointer-events-none select-none"
+                      >
+                        {sector.num}
+                      </text>
+                      <text
+                        x={sector.labelX}
+                        y={sector.labelY + 2.6}
+                        textAnchor="middle"
+                        dominantBaseline="central"
+                        fill={active ? "#07111F" : "rgba(148,163,184,0.85)"}
+                        fontSize="2.1"
+                        fontWeight="700"
+                        className="pointer-events-none select-none"
+                      >
+                        {keyText}
+                      </text>
+                    </>
+                  )}
                 </g>
               );
             })}
@@ -1610,7 +2058,12 @@ export default function ArcadeStage({
             const isEach = EACH_NOTE_IDS.has(note.id);
             const isBreak = Boolean(note.isBreak);
 
-            if (note.type === "touch") {
+            // Render Touch notes and inner Touch Holds (C / B / D / E) using
+            // Sega maimai DX's shutter-closing 4-petal block visual.
+            const isTouchHold =
+              note.type === "hold" && !note.zone.startsWith("A");
+
+            if (note.type === "touch" || isTouchHold) {
               const touchProgress = Math.max(
                 0,
                 Math.min(
@@ -1620,70 +2073,173 @@ export default function ArcadeStage({
                 )
               );
 
-              // Four triangular petals shrink inward from outer gap to center.
-              const petalGap = (1 - touchProgress) * 26;
-              const petalColor = isEach ? "#fbbf24" : "#38bdf8";
+              const isHoldingTouch =
+                isTouchHold && activeHoldsRef.current.has(note.id);
+              const holdFillProgress =
+                isTouchHold && note.duration > 0
+                  ? Math.max(
+                      0,
+                      Math.min(1, (frameTime - note.time) / note.duration)
+                    )
+                  : 0;
+
+              // Four bold shutter triangles close inward into a tight square
+              // right around the center dot at touchProgress === 1.
+              const gap = (1 - touchProgress) * 24;
+              const topColor = isTouchHold
+                ? "#f43f5e"
+                : isEach
+                  ? "#fbbf24"
+                  : "#38bdf8";
+              const rightColor = isTouchHold
+                ? "#facc15"
+                : isEach
+                  ? "#fbbf24"
+                  : "#38bdf8";
+              const bottomColor = isTouchHold
+                ? "#22c55e"
+                : isEach
+                  ? "#fbbf24"
+                  : "#38bdf8";
+              const leftColor = isTouchHold
+                ? "#38bdf8"
+                : isEach
+                  ? "#fbbf24"
+                  : "#38bdf8";
+              const ringCircumference = 2 * Math.PI * 44;
 
               return (
                 <div
                   key={note.id}
-                  className="pointer-events-none absolute z-30 h-[17.5%] w-[17.5%] -translate-x-1/2 -translate-y-1/2"
+                  className="pointer-events-none absolute z-30 h-[19%] w-[19%]"
                   style={{
                     left: `${targetX}%`,
                     top: `${targetY}%`,
+                    transform: `translate(-50%, -50%) scale(${
+                      noteSizeScale * (isHoldingTouch ? 1.08 : 1)
+                    })`,
                     opacity: 0.35 + touchProgress * 0.65,
                   }}
                 >
                   {note.isFirework && (
-                    <span className="absolute inset-[-14%] animate-pulse rounded-full border-2 border-dashed border-amber-300/70 shadow-[0_0_24px_rgba(251,191,36,0.55)]" />
+                    <span className="absolute inset-[-12%] animate-pulse rounded-full border-2 border-dashed border-amber-300/80 shadow-[0_0_24px_rgba(251,191,36,0.6)]" />
                   )}
                   <svg
                     viewBox="0 0 100 100"
                     className={`h-full w-full ${
                       isEach
                         ? "drop-shadow-[0_0_12px_rgba(251,191,36,0.9)]"
-                        : "drop-shadow-[0_0_12px_rgba(56,189,248,0.9)]"
+                        : "drop-shadow-[0_0_12px_rgba(56,189,248,0.95)]"
                     }`}
                   >
-                    {/* Center target dot */}
+                    {/* Outer dotted touch guide ring (shrinks as shutter closes) */}
                     <circle
                       cx="50"
                       cy="50"
-                      r="7"
-                      fill="#ffffff"
-                      opacity="0.9"
+                      r={44 + (1 - touchProgress) * 6}
+                      fill="none"
+                      stroke="rgba(224,242,254,0.45)"
+                      strokeWidth="2"
+                      strokeDasharray="4 6"
                     />
-                    {/* Top petal */}
-                    <polygon
-                      points={`50,${42 - petalGap} 38,${22 - petalGap} 62,${22 - petalGap}`}
-                      fill={petalColor}
+
+                    {/* Touch Hold progress ring */}
+                    {isTouchHold && (
+                      <circle
+                        cx="50"
+                        cy="50"
+                        r="44"
+                        fill="none"
+                        stroke={isHoldingTouch ? "#22d3ee" : "#ffffff"}
+                        strokeWidth="6"
+                        strokeDasharray={ringCircumference}
+                        strokeDashoffset={
+                          ringCircumference * (1 - holdFillProgress)
+                        }
+                        transform="rotate(-90 50 50)"
+                      />
+                    )}
+
+                    {/* Top shutter petal */}
+                    <g transform={`translate(0, ${-gap})`}>
+                      <polygon
+                        points="50,43 24,17 76,17"
+                        fill={topColor}
+                        stroke="#07111F"
+                        strokeWidth="4.5"
+                        strokeLinejoin="round"
+                      />
+                      <polygon
+                        points="50,36 35,21 65,21"
+                        fill="none"
+                        stroke="#ffffff"
+                        strokeWidth="2.5"
+                        strokeLinejoin="round"
+                      />
+                    </g>
+
+                    {/* Right shutter petal */}
+                    <g transform={`translate(${gap}, 0)`}>
+                      <polygon
+                        points="57,50 83,24 83,76"
+                        fill={rightColor}
+                        stroke="#07111F"
+                        strokeWidth="4.5"
+                        strokeLinejoin="round"
+                      />
+                      <polygon
+                        points="64,50 79,35 79,65"
+                        fill="none"
+                        stroke="#ffffff"
+                        strokeWidth="2.5"
+                        strokeLinejoin="round"
+                      />
+                    </g>
+
+                    {/* Bottom shutter petal */}
+                    <g transform={`translate(0, ${gap})`}>
+                      <polygon
+                        points="50,57 24,83 76,83"
+                        fill={bottomColor}
+                        stroke="#07111F"
+                        strokeWidth="4.5"
+                        strokeLinejoin="round"
+                      />
+                      <polygon
+                        points="50,64 35,79 65,79"
+                        fill="none"
+                        stroke="#ffffff"
+                        strokeWidth="2.5"
+                        strokeLinejoin="round"
+                      />
+                    </g>
+
+                    {/* Left shutter petal */}
+                    <g transform={`translate(${-gap}, 0)`}>
+                      <polygon
+                        points="43,50 17,24 17,76"
+                        fill={leftColor}
+                        stroke="#07111F"
+                        strokeWidth="4.5"
+                        strokeLinejoin="round"
+                      />
+                      <polygon
+                        points="36,50 21,35 21,65"
+                        fill="none"
+                        stroke="#ffffff"
+                        strokeWidth="2.5"
+                        strokeLinejoin="round"
+                      />
+                    </g>
+
+                    {/* Center target core dot */}
+                    <circle
+                      cx="50"
+                      cy="50"
+                      r="8"
+                      fill={isEach ? "#fde047" : "#38bdf8"}
                       stroke="#ffffff"
-                      strokeWidth="3"
-                      strokeLinejoin="round"
-                    />
-                    {/* Right petal */}
-                    <polygon
-                      points={`${58 + petalGap},50 ${78 + petalGap},38 ${78 + petalGap},62`}
-                      fill={petalColor}
-                      stroke="#ffffff"
-                      strokeWidth="3"
-                      strokeLinejoin="round"
-                    />
-                    {/* Bottom petal */}
-                    <polygon
-                      points={`50,${58 + petalGap} 38,${78 + petalGap} 62,${78 + petalGap}`}
-                      fill={petalColor}
-                      stroke="#ffffff"
-                      strokeWidth="3"
-                      strokeLinejoin="round"
-                    />
-                    {/* Left petal */}
-                    <polygon
-                      points={`${42 - petalGap},50 ${22 - petalGap},38 ${22 - petalGap},62`}
-                      fill={petalColor}
-                      stroke="#ffffff"
-                      strokeWidth="3"
-                      strokeLinejoin="round"
+                      strokeWidth="3.5"
                     />
                   </svg>
                 </div>
@@ -1705,45 +2261,26 @@ export default function ArcadeStage({
 
             const isSliding = Boolean(activeSlide);
 
-            // Tap movement progress.
-            const tapProgress = Math.max(
-              0,
-              Math.min(
-                1,
-                (frameTime - (note.time - approachTime)) /
-                  approachTime
-              )
+            // Two-phase maimai DX approach (Scale phase -> Constant-speed Move phase).
+            const headApproach = getTwoPhaseApproach(
+              frameTime,
+              note.time,
+              approachTime,
+              tapTiming.scaleRatio
             );
 
-            // Hold and Slide start progress.
-            const startProgress = Math.max(
-              0,
-              Math.min(
-                1,
-                (frameTime - (note.time - approachTime)) /
-                  approachTime
-              )
-            );
-
-            // Hold end progress.
             const holdEndTime = note.time + note.duration;
-
-            const endProgress = Math.max(
-              0,
-              Math.min(
-                1,
-                (frameTime - (holdEndTime - approachTime)) /
-                  approachTime
-              )
+            const tailApproach = getTwoPhaseApproach(
+              frameTime,
+              holdEndTime,
+              approachTime,
+              tapTiming.scaleRatio
             );
 
-            const startRadius =
-              0.15 + startProgress * 0.85;
+            const startRadius = headApproach.radius;
+            const endRadius = tailApproach.radius;
 
-            const endRadius =
-              0.15 + endProgress * 0.85;
-
-            // The Hold bar shrinks as its end approaches the outer ring.
+            // The Hold bar shrinks as its tail catches up to the outer ring.
             const holdLength = Math.max(
               0,
               (startRadius - endRadius) * targetDistance
@@ -1755,20 +2292,8 @@ export default function ArcadeStage({
             const holdAngle =
               Math.atan2(dy, dx) * (180 / Math.PI);
 
-            // Tap and Hold heads move from the center outward.
-            const tapRadius =
-              0.15 + tapProgress * 0.85;
-
-            const tapX = 50 + dx * tapRadius;
-            const tapY = 50 + dy * tapRadius;
-
-            let x = isHold
-              ? 50 + dx * startRadius
-              : tapX;
-
-            let y = isHold
-              ? 50 + dy * startRadius
-              : tapY;
+            let x = 50 + dx * startRadius;
+            let y = 50 + dy * startRadius;
 
             // Slide path and moving head (1-beat wait after Star Tap).
             const slideEndZone = note.endZone;
@@ -1818,80 +2343,198 @@ export default function ArcadeStage({
               isSliding ||
               (isSlide && frameTime >= note.time);
 
+            // Slide Timing setting shifts when the chevron guide track appears.
+            const slideTrackAppearTime =
+              note.time - approachTime + slideTimingOffsetMs;
+            const slideTrackVisible = frameTime >= slideTrackAppearTime;
+            const slideTrackFade = Math.max(
+              0,
+              Math.min(
+                1,
+                (frameTime - slideTrackAppearTime) /
+                  Math.max(120, approachTime * 0.45)
+              )
+            );
+
             const slideLabel =
               note.endZone
                 ? `${note.zone} → ${note.endZone}`
                 : "SLIDE";
 
-            const noteApproachScale =
-              0.48 + startProgress * 0.52;
+            const noteApproachScale = headApproach.scale * noteSizeScale;
 
-            const tapRingStyle = isBreak
-              ? "border-[4px] border-orange-400 bg-red-500/30 shadow-[0_0_28px_rgba(249,115,22,0.95)]"
+            const tapMainColor = isBreak
+              ? "#ea580c"
               : isEach
-                ? "border-[4px] border-amber-300 bg-amber-400/25 shadow-[0_0_24px_rgba(251,191,36,0.9)]"
-                : "border-[4px] border-pink-400 bg-pink-500/25 shadow-[0_0_24px_rgba(244,114,182,0.85)]";
+                ? "#f59e0b"
+                : "#ff2e7e";
+            const tapLightColor = isBreak
+              ? "#fb923c"
+              : isEach
+                ? "#fde047"
+                : "#ff74b7";
+            const tapGlowClass = isBreak
+              ? "drop-shadow-[0_0_12px_rgba(249,115,22,0.95)]"
+              : isEach
+                ? "drop-shadow-[0_0_10px_rgba(251,191,36,0.9)]"
+                : note.isEx
+                  ? "drop-shadow-[0_0_14px_rgba(255,255,255,0.95)]"
+                  : "drop-shadow-[0_0_10px_rgba(255,46,126,0.85)]";
 
-            const holdBarStyle = isBreak
-              ? isHolding
-                ? "border-orange-200 bg-orange-400/75 shadow-[0_0_24px_rgba(249,115,22,0.95)]"
-                : "border-orange-300/80 bg-red-500/40 shadow-[0_0_16px_rgba(249,115,22,0.65)]"
-              : isEach
-                ? isHolding
-                  ? "border-amber-100 bg-amber-300/75 shadow-[0_0_24px_rgba(251,191,36,0.95)]"
-                  : "border-amber-200/80 bg-amber-400/40 shadow-[0_0_16px_rgba(251,191,36,0.6)]"
-                : isHolding
-                  ? "border-pink-100 bg-pink-400/75 shadow-[0_0_24px_rgba(244,114,182,0.95)]"
-                  : "border-pink-200/80 bg-pink-500/40 shadow-[0_0_16px_rgba(244,114,182,0.6)]";
+            // Hexagonal hollow Hold geometry (Sega maimai DX style)
+            const holdHeightPct = 10.5 * noteSizeScale;
+            const holdBoxWidthPct = Math.max(
+              holdLength + holdHeightPct * 0.85,
+              holdHeightPct
+            );
+            const holdVw = Math.max(
+              100,
+              Math.round((holdBoxWidthPct / holdHeightPct) * 100)
+            );
+            const holdChamfer = Math.min(28, holdVw * 0.28);
+            const holdOuterPoints = [
+              `6,50`,
+              `${holdChamfer},12`,
+              `${holdVw - holdChamfer},12`,
+              `${holdVw - 6},50`,
+              `${holdVw - holdChamfer},88`,
+              `${holdChamfer},88`,
+            ].join(" ");
+            const holdInnerPoints = [
+              `20,50`,
+              `${holdChamfer + 7},25`,
+              `${holdVw - holdChamfer - 7},25`,
+              `${holdVw - 20},50`,
+              `${holdVw - holdChamfer - 7},75`,
+              `${holdChamfer + 7},75`,
+            ].join(" ");
 
             const chevronCount = Math.max(
-              5,
-              Math.floor(slideLength / 8)
+              8,
+              Math.round(slideLength / 4.2)
             );
             const slideChevrons = slidePath
               ? getSlideSamplePoints(slidePath, chevronCount)
               : [];
+            const slideChevronFill = isBreak
+              ? "#fb923c"
+              : isEach
+                ? "#facc15"
+                : "#00f0ff";
+            const slideChevronStroke = isBreak
+              ? "#fef08a"
+              : isEach
+                ? "#ffffff"
+                : "#e0f2fe";
+            const slideChevronGlow = isBreak
+              ? "drop-shadow-[0_0_8px_rgba(249,115,22,0.95)]"
+              : isEach
+                ? "drop-shadow-[0_0_8px_rgba(250,204,21,0.95)]"
+                : "drop-shadow-[0_0_8px_rgba(0,240,255,0.95)]";
+            const slideTrackOpacity = slideHeadActive
+              ? 1
+              : 0.45 + slideTrackFade * 0.5;
 
             return (
               <Fragment key={note.id}>
-                {/* Hold duration bar */}
-                {isHold && holdLength > 0 && (
+                {/* Hexagonal hollow Hold note (maimai DX Simple/Classic style) */}
+                {isHold && (
                   <div
-                    className={`pointer-events-none absolute z-10 rounded-full border-2 ${holdBarStyle}`}
+                    className="pointer-events-none absolute z-30"
                     style={{
                       left: `${holdX}%`,
                       top: `${holdY}%`,
-                      width: `${holdLength}%`,
-                      height: isHolding ? "5.4%" : "4.6%",
-                      minHeight: "12px",
-                      transform: `translateY(-50%) rotate(${holdAngle}deg)`,
-                      transformOrigin: "0% 50%",
+                      width: `${holdBoxWidthPct}%`,
+                      height: `${holdHeightPct}%`,
+                      transform: `translate(-${(holdHeightPct * 0.425 / holdBoxWidthPct) * 100}%, -50%) rotate(${holdAngle}deg)`,
+                      transformOrigin: `${(holdHeightPct * 0.425 / holdBoxWidthPct) * 100}% 50%`,
                     }}
-                  />
+                  >
+                    <svg
+                      viewBox={`0 0 ${holdVw} 100`}
+                      preserveAspectRatio="none"
+                      className={`h-full w-full ${
+                        isHolding
+                          ? "drop-shadow-[0_0_16px_rgba(255,116,183,0.95)]"
+                          : tapGlowClass
+                      }`}
+                    >
+                      {/* Outer white border */}
+                      <polygon
+                        points={holdOuterPoints}
+                        fill="none"
+                        stroke="#ffffff"
+                        strokeWidth="12"
+                        strokeLinejoin="round"
+                      />
+                      {/* Vivid pink / gold / orange hexagonal band */}
+                      <polygon
+                        points={holdOuterPoints}
+                        fill={
+                          isHolding
+                            ? `${tapLightColor}55`
+                            : "rgba(4, 9, 20, 0.72)"
+                        }
+                        stroke={tapMainColor}
+                        strokeWidth="7"
+                        strokeLinejoin="round"
+                      />
+                      {/* Inner crisp white rim */}
+                      <polygon
+                        points={holdInnerPoints}
+                        fill={
+                          isHolding
+                            ? `${tapMainColor}40`
+                            : "rgba(4, 9, 20, 0.75)"
+                        }
+                        stroke="#ffffff"
+                        strokeWidth="3.2"
+                        strokeLinejoin="round"
+                      />
+                    </svg>
+                  </div>
                 )}
 
-                {/* Slide trajectory with maimai-style chevrons (supports straight & arc) */}
-                {isSlide && slidePath && (
+                {/* Slide trajectory: dense thick maimai-style SVG chevron blocks */}
+                {isSlide && slidePath && slideTrackVisible && (
                   <>
-                    {slideChevrons.map((pt, idx) => (
-                      <span
-                        key={idx}
-                        className={`pointer-events-none absolute z-10 text-sm font-black leading-none ${
-                          slideHeadActive
-                            ? isEach
-                              ? "text-amber-300 drop-shadow-[0_0_8px_rgba(251,191,36,0.9)]"
-                              : "text-sky-300 drop-shadow-[0_0_8px_rgba(56,189,248,0.9)]"
-                            : "text-sky-300/45"
-                        }`}
-                        style={{
-                          left: `${pt.x}%`,
-                          top: `${pt.y}%`,
-                          transform: `translate(-50%, -50%) rotate(${pt.angleDeg}deg)`,
-                        }}
-                      >
-                        &gt;
-                      </span>
-                    ))}
+                    {slideChevrons.map((pt, idx) => {
+                      const chevronT =
+                        (idx + 1) / Math.max(2, chevronCount - 1);
+                      if (
+                        slideProgress &&
+                        frameTime >= slideMoveStart &&
+                        chevronT < slideProgress.progress - 0.03
+                      ) {
+                        return null;
+                      }
+
+                      return (
+                        <div
+                          key={idx}
+                          className="pointer-events-none absolute z-20 h-[6.8%] w-[6.8%]"
+                          style={{
+                            left: `${pt.x}%`,
+                            top: `${pt.y}%`,
+                            opacity: slideTrackOpacity,
+                            transform: `translate(-50%, -50%) rotate(${pt.angleDeg}deg) scale(${noteSizeScale})`,
+                          }}
+                        >
+                          <svg
+                            viewBox="0 0 100 100"
+                            className={`h-full w-full ${slideChevronGlow}`}
+                          >
+                            <polygon
+                              points="18,10 54,10 88,50 54,90 18,90 52,50"
+                              fill={slideChevronFill}
+                              stroke={slideChevronStroke}
+                              strokeWidth="5"
+                              strokeLinejoin="round"
+                            />
+                          </svg>
+                        </div>
+                      );
+                    })}
 
                     {/* Slide endpoint */}
                     <div
@@ -1924,8 +2567,9 @@ export default function ArcadeStage({
                   </>
                 )}
 
-                {/* Note head */}
+                {/* Note head (Slide Star or Classic hollow Tap ring) */}
                 {isSlide ? (
+                  headApproach.visible && (
                   <div
                     className={`pointer-events-none absolute z-30 flex h-[11.5%] w-[11.5%] items-center justify-center ${
                       isSliding ? "scale-110" : ""
@@ -1934,7 +2578,9 @@ export default function ArcadeStage({
                       left: `${x}%`,
                       top: `${y}%`,
                       transform: `translate(-50%, -50%) scale(${
-                        frameTime < note.time ? noteApproachScale : 1
+                        frameTime < note.time
+                          ? noteApproachScale
+                          : noteSizeScale
                       }) rotate(${frameTime * 0.22}deg)`,
                     }}
                   >
@@ -1955,77 +2601,140 @@ export default function ArcadeStage({
                       />
                     </svg>
                   </div>
-                ) : (
+                  )
+                ) : !isHold ? (
                   <div
-                    className={`pointer-events-none absolute z-30 flex items-center justify-center rounded-full ${
-                      isHold
-                        ? `h-[11%] w-[11%] border-[4px] ${
-                            isBreak
-                              ? "border-orange-300 bg-red-500/80 shadow-[0_0_25px_rgba(249,115,22,0.9)]"
-                              : isEach
-                                ? "border-amber-200 bg-amber-400/80 shadow-[0_0_25px_rgba(251,191,36,0.85)]"
-                                : "border-pink-200 bg-pink-500/80 shadow-[0_0_25px_rgba(244,114,182,0.85)]"
-                          }`
-                        : `h-[10.5%] w-[10.5%] ${tapRingStyle}`
-                    } ${
-                      isHolding ? "scale-110 ring-4 ring-white/50" : ""
-                    }`}
+                    className="pointer-events-none absolute z-30 h-[11.5%] w-[11.5%]"
                     style={{
                       left: `${x}%`,
                       top: `${y}%`,
                       transform: `translate(-50%, -50%) scale(${noteApproachScale})`,
                     }}
                   >
-                    <span className="h-[42%] w-[42%] rounded-full border-2 border-white/90 bg-white/25" />
+                    <svg
+                      viewBox="0 0 100 100"
+                      className={`h-full w-full ${tapGlowClass}`}
+                    >
+                      {/* Outer white ring */}
+                      <circle
+                        cx="50"
+                        cy="50"
+                        r="45"
+                        fill="none"
+                        stroke="#ffffff"
+                        strokeWidth="6"
+                      />
+                      {/* Base vivid color ring */}
+                      <circle
+                        cx="50"
+                        cy="50"
+                        r="36"
+                        fill="none"
+                        stroke={tapMainColor}
+                        strokeWidth="14"
+                      />
+                      {/* Classic 4-quadrant alternating lighter sheen */}
+                      <circle
+                        cx="50"
+                        cy="50"
+                        r="36"
+                        fill="none"
+                        stroke={tapLightColor}
+                        strokeWidth="14"
+                        strokeDasharray="56.55 56.55"
+                        transform="rotate(-90 50 50)"
+                      />
+                      {/* Inner crisp white ring (hollow center) */}
+                      <circle
+                        cx="50"
+                        cy="50"
+                        r="28"
+                        fill="none"
+                        stroke="#ffffff"
+                        strokeWidth="4.5"
+                      />
+                    </svg>
                   </div>
-                )}
+                ) : null}
               </Fragment>
             );
           })}
 
           {/* Hit burst VFX & floating zone judgment */}
           {hitEffects.map((effect) => {
-            const point = SLIDE_ZONES[effect.zone];
+            const rawPoint = SLIDE_ZONES[effect.zone];
             const isMiss = effect.judgment === "miss";
+            const dx = rawPoint.x - 50;
+            const dy = rawPoint.y - 50;
+            const posFactor =
+              settings.judgePosition === "inner"
+                ? 0.72
+                : settings.judgePosition === "outer"
+                  ? 1.15
+                  : 1;
+            const labelX = 50 + dx * posFactor;
+            const labelY = 50 + dy * posFactor;
+
+            const showJudgeText =
+              settings.judgeDisplay !== "off" &&
+              !(
+                settings.judgeDisplay === "type-3a" &&
+                (effect.judgment === "critical-perfect" ||
+                  effect.judgment === "perfect")
+              );
+            const showFastLate =
+              (settings.judgeDisplay === "type-2a" ||
+                settings.judgeDisplay === "type-3a") &&
+              Boolean(effect.bias);
 
             return (
-              <div
-                key={effect.id}
-                className="pointer-events-none absolute z-35 flex -translate-x-1/2 -translate-y-1/2 flex-col items-center justify-center"
-                style={{
-                  left: `${point.x}%`,
-                  top: `${point.y}%`,
-                }}
-              >
-                <span
-                  className={`h-20 w-20 animate-ping rounded-full border-2 opacity-60 ${
-                    isMiss
-                      ? "border-slate-500/60"
-                      : effect.isFirework
-                        ? "border-amber-300 shadow-[0_0_32px_rgba(251,191,36,0.9)]"
-                        : effect.judgment === "critical-perfect"
-                          ? "border-amber-300"
-                          : "border-pink-400"
-                  }`}
-                />
-                {effect.isFirework && !isMiss && (
-                  <span className="absolute h-36 w-36 animate-ping rounded-full border-2 border-dashed border-cyan-300/80 opacity-75" />
-                )}
-                <span
-                  className={`-mt-12 whitespace-nowrap text-[10px] font-black tracking-wider ${judgmentColorClass(
-                    effect.judgment
-                  )}`}
+              <Fragment key={effect.id}>
+                <div
+                  className="pointer-events-none absolute z-35 flex -translate-x-1/2 -translate-y-1/2 items-center justify-center"
+                  style={{
+                    left: `${rawPoint.x}%`,
+                    top: `${rawPoint.y}%`,
+                  }}
                 >
-                  {effect.judgment === "critical-perfect"
-                    ? "CRITICAL"
-                    : effect.judgment.toUpperCase()}
-                  {effect.bias ? ` · ${effect.bias.toUpperCase()}` : ""}
-                </span>
-              </div>
+                  <span
+                    className={`h-20 w-20 animate-ping rounded-full border-2 opacity-60 ${
+                      isMiss
+                        ? "border-slate-500/60"
+                        : effect.isFirework
+                          ? "border-amber-300 shadow-[0_0_32px_rgba(251,191,36,0.9)]"
+                          : effect.judgment === "critical-perfect"
+                            ? "border-amber-300"
+                            : "border-pink-400"
+                    }`}
+                  />
+                  {effect.isFirework && !isMiss && (
+                    <span className="absolute h-36 w-36 animate-ping rounded-full border-2 border-dashed border-cyan-300/80 opacity-75" />
+                  )}
+                </div>
+
+                {showJudgeText && (
+                  <span
+                    style={{
+                      left: `${labelX}%`,
+                      top: `${labelY}%`,
+                    }}
+                    className={`pointer-events-none absolute z-35 -translate-x-1/2 -translate-y-1/2 whitespace-nowrap text-[11px] font-black tracking-wider ${judgmentColorClass(
+                      effect.judgment
+                    )}`}
+                  >
+                    {effect.judgment === "critical-perfect"
+                      ? "CRITICAL"
+                      : effect.judgment.toUpperCase()}
+                    {showFastLate && effect.bias
+                      ? ` · ${effect.bias.toUpperCase()}`
+                      : ""}
+                  </span>
+                )}
+              </Fragment>
             );
           })}
 
-          {/* Center C / Clean translucent Combo & Judgment HUD (AstroDX style) */}
+          {/* Center C / Configurable maimai DX Center Display (画面中央表示) */}
           <div className="absolute left-1/2 top-1/2 z-20 flex h-[24%] w-[24%] -translate-x-1/2 -translate-y-1/2 items-center justify-center">
             <button
               type="button"
@@ -2048,33 +2757,61 @@ export default function ArcadeStage({
               }`}
             >
               {status === "playing" ? (
-                <>
-                  {combo > 0 && (
-                    <>
-                      <span className="text-[9px] font-bold tracking-[0.22em] text-cyan-300/80">
-                        COMBO
+                settings.centerDisplay !== "off" ? (
+                  <>
+                    {(settings.centerDisplay === "combo" ||
+                      settings.centerDisplay === "combo-ach") &&
+                      combo > 0 && (
+                        <>
+                          <span className="text-[9px] font-bold tracking-[0.22em] text-cyan-300/80">
+                            COMBO
+                          </span>
+                          <span className="text-3xl font-black leading-none text-white tabular-nums drop-shadow-[0_2px_10px_rgba(0,0,0,0.85)] md:text-5xl">
+                            {combo}
+                          </span>
+                        </>
+                      )}
+                    {(settings.centerDisplay === "achievement-plus" ||
+                      settings.centerDisplay === "combo-ach") && (
+                      <span
+                        className={`font-black tabular-nums text-amber-300 ${
+                          settings.centerDisplay === "achievement-plus"
+                            ? "text-lg md:text-2xl"
+                            : "mt-1 text-xs md:text-sm"
+                        }`}
+                      >
+                        {achievementText}%
                       </span>
-                      <span className="text-3xl font-black leading-none text-white tabular-nums drop-shadow-[0_2px_10px_rgba(0,0,0,0.85)] md:text-5xl">
-                        {combo}
+                    )}
+                    {settings.centerDisplay === "achievement-minus" && (
+                      <>
+                        <span className="text-[9px] font-bold tracking-[0.2em] text-rose-300/80">
+                          ACHIEVEMENT-
+                        </span>
+                        <span className="text-lg font-black tabular-nums text-amber-200 md:text-2xl">
+                          {minusAchievementText}%
+                        </span>
+                      </>
+                    )}
+                    {centerFeedback && settings.judgeDisplay !== "off" && (
+                      <span
+                        key={centerFeedback.seq}
+                        className={`mt-1 text-[10px] font-black tracking-wider md:text-xs ${judgmentColorClass(
+                          centerFeedback.judgment
+                        )}`}
+                      >
+                        {centerFeedback.judgment === "critical-perfect"
+                          ? "CRITICAL"
+                          : centerFeedback.judgment.toUpperCase()}
+                        {(settings.judgeDisplay === "type-2a" ||
+                          settings.judgeDisplay === "type-3a") &&
+                        centerFeedback.bias
+                          ? ` ${centerFeedback.bias.toUpperCase()}`
+                          : ""}
                       </span>
-                    </>
-                  )}
-                  {centerFeedback && (
-                    <span
-                      key={centerFeedback.seq}
-                      className={`mt-1 text-[10px] font-black tracking-wider md:text-xs ${judgmentColorClass(
-                        centerFeedback.judgment
-                      )}`}
-                    >
-                      {centerFeedback.judgment === "critical-perfect"
-                        ? "CRITICAL"
-                        : centerFeedback.judgment.toUpperCase()}
-                      {centerFeedback.bias
-                        ? ` ${centerFeedback.bias.toUpperCase()}`
-                        : ""}
-                    </span>
-                  )}
-                </>
+                    )}
+                  </>
+                ) : null
               ) : (
                 <>
                   <span className="text-2xl font-black md:text-4xl">

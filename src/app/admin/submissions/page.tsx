@@ -104,52 +104,52 @@ export default async function AdminSubmissionsPage() {
             成绩审核后台
           </h1>
 
-          <p className="mt-3 text-sm text-slate-500">
+          <p className="mt-3 text-sm text-[var(--md-on-surface-variant)]">
             查看玩家提交的成绩截图，并审核是否进入全校排行榜。
           </p>
 
           <Link
             href="/admin/verifications"
-            className="mt-4 inline-flex rounded-full border border-cyan-200 bg-white px-4 py-2 text-sm font-semibold text-cyan-800 hover:bg-cyan-50"
+            className="mt-4 inline-flex rounded-full bg-[var(--md-secondary-container)] px-5 py-2 text-sm font-semibold text-[var(--md-on-secondary-container)] transition hover:brightness-95"
           >
             前往学籍认证审核
           </Link>
         </header>
 
-        <section className="mt-8 rounded-3xl border border-cyan-100 bg-white p-6 shadow-lg shadow-cyan-100/40 sm:p-8">
+        <section className="mt-8 rounded-[28px] bg-[var(--md-surface-container-low)] p-6 sm:p-8">
           <div className="flex flex-wrap items-center justify-between gap-3">
-            <h2 className="text-xl font-bold text-slate-800">
+            <h2 className="text-xl font-bold text-[var(--md-on-surface)]">
               待审核成绩
             </h2>
 
-            <span className="rounded-full bg-amber-50 px-4 py-2 text-sm font-semibold text-amber-700">
+            <span className="rounded-full bg-[var(--md-tertiary-container)] px-4 py-1.5 text-sm font-semibold text-[var(--md-on-tertiary-container)]">
               {submissions?.length ?? 0} 条待审核
             </span>
           </div>
 
           {error ? (
-            <p className="mt-6 rounded-xl bg-red-50 p-4 text-sm text-red-600">
+            <p className="mt-6 rounded-2xl bg-[var(--md-error-container)] p-4 text-sm text-[var(--md-on-error-container)]">
               读取失败：{error.message}
             </p>
           ) : submissionsWithImages.length === 0 ? (
-            <div className="mt-8 rounded-2xl bg-cyan-50 px-6 py-12 text-center">
-              <p className="text-lg font-semibold text-slate-700">
+            <div className="mt-8 rounded-[24px] bg-[var(--md-surface-container-lowest)] px-6 py-12 text-center">
+              <p className="text-lg font-semibold text-[var(--md-on-surface)]">
                 目前没有待审核成绩
               </p>
 
-              <p className="mt-2 text-sm text-slate-500">
+              <p className="mt-2 text-sm text-[var(--md-on-surface-variant)]">
                 玩家提交的新成绩会显示在这里。
               </p>
             </div>
           ) : (
-            <div className="mt-6 space-y-6">
+            <div className="mt-6 space-y-5">
               {submissionsWithImages.map((submission) => {
                const profile = profileMap.get(submission.user_id);
 
                 return (
                   <article
                     key={submission.id}
-                    className="rounded-2xl border border-cyan-100 p-5"
+                    className="rounded-[24px] bg-[var(--md-surface-container-lowest)] p-5"
                   >
                     <div className="flex flex-wrap items-center justify-between gap-3">
                       <div>

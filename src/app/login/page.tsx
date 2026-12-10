@@ -43,58 +43,65 @@ export default function LoginPage() {
   }
 
   return (
-    <main className="min-h-screen bg-[#F2FBFC] px-6 py-12 text-[#244B59]">
+    <main className="min-h-screen bg-[var(--md-surface)] px-6 py-12 text-[var(--md-on-surface)]">
       <div className="mx-auto max-w-md">
-        <Link href="/" className="text-lg font-black text-[#168FA5]">
+        <Link
+          href="/"
+          className="inline-flex items-center gap-2 rounded-full bg-[var(--md-surface-container-high)] px-4 py-2 text-sm font-bold text-[var(--md-primary)] transition hover:bg-[var(--md-secondary-container)]"
+        >
           ♪ CAMPUS ARCADE
         </Link>
 
-        <div className="mt-10 rounded-3xl border border-[#DDEFF2] bg-white p-8 shadow-sm">
+        <div className="mt-8 rounded-[28px] bg-[var(--md-surface-container-low)] p-8">
           <div className="text-center">
-            <div className="mx-auto flex h-16 w-16 items-center justify-center rounded-2xl bg-[#DDF8FA] text-3xl">
+            <div className="mx-auto flex h-16 w-16 items-center justify-center rounded-[20px] bg-[var(--md-primary-container)] text-3xl text-[var(--md-on-primary-container)]">
               🎮
             </div>
 
-            <p className="mt-6 text-xs font-bold tracking-[0.2em] text-[#19AFC3]">
+            <p className="mt-5 text-xs font-bold tracking-[0.2em] text-[var(--md-primary)]">
               WELCOME BACK
             </p>
 
-            <h1 className="mt-3 text-3xl font-black text-[#285968]">
+            <h1 className="mt-2 text-3xl font-black text-[var(--md-on-surface)]">
               欢迎回来
             </h1>
 
-            <p className="mt-3 text-sm text-[#8AA9B1]">
+            <p className="mt-2 text-sm text-[var(--md-on-surface-variant)]">
               登录 CAMPUS ARCADE，查看校园音游排名。
             </p>
           </div>
 
           <form onSubmit={handleLogin} className="mt-8 space-y-5">
             <div>
-              <label className="mb-2 block text-sm font-bold">邮箱</label>
+              <label className="mb-2 block text-xs font-bold tracking-wider text-[var(--md-on-surface-variant)]">
+                邮箱
+              </label>
               <input
                 required
                 type="email"
                 value={email}
                 onChange={(e) => setEmail(e.target.value)}
                 placeholder="输入注册时使用的邮箱"
-                className="w-full rounded-xl border border-[#DCECEF] bg-[#F8FDFD] px-4 py-3 text-sm outline-none focus:border-[#19BCD0]"
+                className="w-full rounded-2xl border border-[var(--md-outline-variant)] bg-[var(--md-surface-container-lowest)] px-4 py-3.5 text-sm text-[var(--md-on-surface)] outline-none transition focus:border-[var(--md-primary)] focus:ring-2 focus:ring-[var(--md-primary)]/20"
               />
             </div>
 
             <div>
-              <label className="mb-2 block text-sm font-bold">密码</label>
+              <label className="mb-2 block text-xs font-bold tracking-wider text-[var(--md-on-surface-variant)]">
+                密码
+              </label>
               <input
                 required
                 type="password"
                 value={password}
                 onChange={(e) => setPassword(e.target.value)}
                 placeholder="输入你的密码"
-                className="w-full rounded-xl border border-[#DCECEF] bg-[#F8FDFD] px-4 py-3 text-sm outline-none focus:border-[#19BCD0]"
+                className="w-full rounded-2xl border border-[var(--md-outline-variant)] bg-[var(--md-surface-container-lowest)] px-4 py-3.5 text-sm text-[var(--md-on-surface)] outline-none transition focus:border-[var(--md-primary)] focus:ring-2 focus:ring-[var(--md-primary)]/20"
               />
             </div>
 
             {message && (
-              <p className="rounded-xl bg-[#FFF1F0] p-4 text-sm text-[#B85C55]">
+              <p className="rounded-2xl bg-[var(--md-error-container)] p-4 text-sm font-medium text-[var(--md-on-error-container)]">
                 {message}
               </p>
             )}
@@ -102,24 +109,24 @@ export default function LoginPage() {
             <button
               type="submit"
               disabled={loading}
-              className="w-full rounded-xl bg-[#19BCD0] py-3.5 text-sm font-bold text-white shadow-sm transition hover:bg-[#109DB5] disabled:opacity-60"
+              className="w-full rounded-full bg-[var(--md-primary)] py-3.5 text-sm font-bold text-[var(--md-on-primary)] transition hover:brightness-110 disabled:opacity-60"
             >
               {loading ? "正在登录..." : "登录"}
             </button>
           </form>
 
-          <p className="mt-7 text-center text-sm text-[#8AA9B1]">
+          <p className="mt-7 text-center text-sm text-[var(--md-on-surface-variant)]">
             还没有账号？
             <Link
               href="/register"
-              className="ml-1 font-bold text-[#159EB3] hover:underline"
+              className="ml-1 font-bold text-[var(--md-primary)] hover:underline"
             >
               立即注册
             </Link>
           </p>
         </div>
 
-        <p className="mt-6 text-center text-xs text-[#A3BEC4]">
+        <p className="mt-6 text-center text-xs text-[var(--md-on-surface-variant)]">
           CAMPUS ARCADE · PLAY TOGETHER
         </p>
       </div>

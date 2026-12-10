@@ -566,7 +566,8 @@ export default function ArcadeStage({
     new Map<number, { x: number; y: number }>()
   );
 
-  // Maps pointerId -> Touch Hold zone started directly on the arena.
+  // Maps pointerId -> active zone pressed directly on the arena (supports
+  // circular sweep-hitting spinning Taps / Holds / Slides without lifting).
   const pointerTouchHoldZonesRef = useRef(new Map<number, ZoneId>());
 
   const countdownTimerRef = useRef<number | null>(null);
@@ -1460,6 +1461,7 @@ export default function ArcadeStage({
       });
     }
 
+    pointerTouchHoldZonesRef.current.set(event.pointerId, zone);
     pressZone(zone, `pointer:${event.pointerId}`);
   };
 
@@ -1471,7 +1473,13 @@ export default function ArcadeStage({
     event.stopPropagation();
 
     activeTouchPointsRef.current.delete(event.pointerId);
-    releaseZone(zone, `pointer:${event.pointerId}`);
+    const currentZone =
+      pointerTouchHoldZonesRef.current.get(event.pointerId) ?? zone;
+    pointerTouchHoldZonesRef.current.delete(event.pointerId);
+    releaseZone(currentZone, `pointer:${event.pointerId}`);
+    if (currentZone !== zone) {
+      releaseZone(zone, `pointer:${event.pointerId}`);
+    }
   };
 
   // Check if a pointer at arena percentage coordinates hits any Touch note
@@ -1538,7 +1546,8 @@ export default function ArcadeStage({
     }
   };
 
-  // Allow direct tapping on any Touch zone (A/B/C/D/E) or Touch Hold anywhere on the arena.
+  // Allow direct tapping on the inner judgment line (A1-A8 for Tap/Hold/Slide)
+  // as well as any Touch zone (A/B/C/D/E) or inner Touch Hold anywhere on the arena.
   const handleArenaPointerDown = (
     event: PointerEvent<HTMLDivElement>
   ) => {
@@ -1557,7 +1566,23 @@ export default function ArcadeStage({
     activeTouchPointsRef.current.set(event.pointerId, point);
     triggerTouchAtPoint(point, true);
 
-    // Also allow starting inner Touch Holds (B/D/E/C) directly on touchscreen.
+    const dx = point.x - 50;
+    const dy = point.y - 50;
+    const r = Math.hypot(dx, dy);
+
+    // Inner-screen judgment line band (r = 22..43): tapping directly on the
+    // judgment ring triggers A1-A8 for Tap, Hold, and Slide notes!
+    if (r >= 22 && r <= 43) {
+      const cwDeg =
+        ((Math.atan2(dy, dx) * 180) / Math.PI + 90 + 360) % 360;
+      const outerZone = OUTER_ZONE_IDS[Math.floor(cwDeg / 45) % 8];
+
+      pointerTouchHoldZonesRef.current.set(event.pointerId, outerZone);
+      pressZone(outerZone, `arena-pointer:${event.pointerId}`);
+      return;
+    }
+
+    // Inner circle (r < 22): allow starting inner Touch Holds (B/C) directly.
     const chartTime = clock.getTimeMs() - effectiveOffset;
     for (const note of HOLD_NOTES) {
       if (
@@ -1586,14 +1611,17 @@ export default function ArcadeStage({
     event: PointerEvent<HTMLDivElement>
   ) => {
     activeTouchPointsRef.current.delete(event.pointerId);
-    const holdZone = pointerTouchHoldZonesRef.current.get(event.pointerId);
-    if (holdZone) {
-      pointerTouchHoldZonesRef.current.delete(event.pointerId);
-      releaseZone(holdZone, `arena-pointer:${event.pointerId}`);
+    pointerTouchHoldZonesRef.current.delete(event.pointerId);
+    const arenaSrc = `arena-pointer:${event.pointerId}`;
+    const bezelSrc = `pointer:${event.pointerId}`;
+    for (const [z, sources] of Array.from(pressedSourcesRef.current.entries())) {
+      if (sources.has(arenaSrc)) releaseZone(z, arenaSrc);
+      if (sources.has(bezelSrc)) releaseZone(z, bezelSrc);
     }
   };
 
-  // Track pointer movement across the entire arena.
+  // Track pointer movement across the entire arena (enables circular sweep
+  // for spinning Taps/Slides around A1-A8 without lifting the finger).
   const handleArenaPointerMove = (
     event: PointerEvent<HTMLDivElement>
   ) => {
@@ -1613,6 +1641,39 @@ export default function ArcadeStage({
     if (event.buttons > 0 || event.pointerType === "touch") {
       activeTouchPointsRef.current.set(event.pointerId, point);
       triggerTouchAtPoint(point, false);
+
+      const dx = point.x - 50;
+      const dy = point.y - 50;
+      const r = Math.hypot(dx, dy);
+
+      // Sweeping across outer ring / judgment line (A1-A8): trigger a new
+      // press whenever the finger enters a different sector!
+      if (r >= 22 && r <= 50) {
+        const cwDeg =
+          ((Math.atan2(dy, dx) * 180) / Math.PI + 90 + 360) % 360;
+        const nextZone = OUTER_ZONE_IDS[Math.floor(cwDeg / 45) % 8];
+        const prevZone = pointerTouchHoldZonesRef.current.get(event.pointerId);
+
+        if (prevZone !== nextZone) {
+          const source = `arena-pointer:${event.pointerId}`;
+          const bezelSource = `pointer:${event.pointerId}`;
+
+          if (prevZone) {
+            // Only release prevZone if it doesn't hold an active Hold note
+            // (so accidental slight drift during a Hold won't drop it).
+            const holdingPrev = Array.from(activeHoldsRef.current.values()).some(
+              (h) => h.inputZone === prevZone || h.zone === prevZone
+            );
+            if (!holdingPrev) {
+              releaseZone(prevZone, source);
+              releaseZone(prevZone, bezelSource);
+            }
+          }
+
+          pointerTouchHoldZonesRef.current.set(event.pointerId, nextZone);
+          pressZone(nextZone, source);
+        }
+      }
     }
   };
 
@@ -2869,8 +2930,8 @@ export default function ArcadeStage({
       {/* Game control and statistics */}
       <aside className="flex flex-col gap-4">
         {/* Game control */}
-        <div className="rounded-2xl border border-white/10 bg-[#0B1929] p-5">
-          <p className="text-xs font-bold tracking-widest text-cyan-300">
+        <div className="rounded-[28px] bg-[var(--md-dark-surface-container)] p-5">
+          <p className="text-xs font-bold tracking-widest text-[var(--md-dark-primary)]">
             GAME CONTROL
           </p>
 
@@ -2878,7 +2939,7 @@ export default function ArcadeStage({
             <span
               className={`h-2.5 w-2.5 rounded-full ${
                 status === "playing"
-                  ? "animate-pulse bg-green-400"
+                  ? "animate-pulse bg-emerald-400"
                   : "bg-slate-500"
               }`}
             />
@@ -2892,7 +2953,7 @@ export default function ArcadeStage({
             <button
               type="button"
               onClick={startCountdown}
-              className="mt-5 w-full rounded-xl bg-cyan-400 px-5 py-4 text-sm font-black tracking-wider text-[#07111F] transition hover:bg-cyan-300"
+              className="mt-5 w-full rounded-full bg-[var(--md-dark-primary)] px-5 py-3.5 text-sm font-black tracking-wider text-[var(--md-dark-on-primary)] transition hover:brightness-110"
             >
               START GAME
             </button>
@@ -2902,7 +2963,7 @@ export default function ArcadeStage({
             <button
               type="button"
               onClick={pauseGame}
-              className="mt-5 w-full rounded-xl border border-yellow-400/40 bg-yellow-400/10 px-5 py-3 text-sm font-bold text-yellow-300 transition hover:bg-yellow-400/20"
+              className="mt-5 w-full rounded-full bg-[var(--md-dark-tertiary-container)] px-5 py-3 text-sm font-bold text-[var(--md-dark-on-tertiary-container)] transition hover:brightness-110"
             >
               PAUSE
             </button>
@@ -2912,7 +2973,7 @@ export default function ArcadeStage({
             <button
               type="button"
               onClick={() => void resumeGame()}
-              className="mt-5 w-full rounded-xl bg-cyan-400 px-5 py-3 text-sm font-black text-[#07111F] transition hover:bg-cyan-300"
+              className="mt-5 w-full rounded-full bg-[var(--md-dark-primary)] px-5 py-3 text-sm font-black text-[var(--md-dark-on-primary)] transition hover:brightness-110"
             >
               RESUME
             </button>
@@ -2922,7 +2983,7 @@ export default function ArcadeStage({
             <button
               type="button"
               onClick={startCountdown}
-              className="mt-3 w-full rounded-xl border border-white/15 bg-white/5 px-5 py-3 text-sm font-bold text-slate-200 transition hover:bg-white/10"
+              className="mt-3 w-full rounded-full bg-[var(--md-dark-surface-container-high)] px-5 py-3 text-sm font-bold text-[var(--md-dark-on-surface)] transition hover:bg-[var(--md-dark-surface-container-highest)]"
             >
               RESTART
             </button>
@@ -2936,7 +2997,7 @@ export default function ArcadeStage({
         </div>
 
         {/* Score */}
-        <div className="rounded-2xl border border-white/10 bg-[#0B1929] p-5">
+        <div className="rounded-[28px] bg-[var(--md-dark-surface-container)] p-5">
           <p className="text-xs font-bold tracking-widest text-slate-500">
             SCORE
           </p>
@@ -3008,7 +3069,7 @@ export default function ArcadeStage({
         </div>
 
         {/* Judgment statistics */}
-        <div className="rounded-2xl border border-white/10 bg-[#0B1929] p-5">
+        <div className="rounded-[28px] bg-[var(--md-dark-surface-container)] p-5">
           <p className="text-xs font-bold tracking-widest text-slate-500">
             JUDGMENT
           </p>
@@ -3049,7 +3110,7 @@ export default function ArcadeStage({
         </div>
 
         {/* Last judgment */}
-        <div className="rounded-2xl border border-cyan-400/20 bg-cyan-400/5 p-5">
+        <div className="rounded-[28px] bg-[var(--md-dark-surface-container-high)] p-5">
           <p className="text-xs font-bold tracking-widest text-cyan-300">
             LAST JUDGMENT
           </p>

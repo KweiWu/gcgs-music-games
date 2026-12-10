@@ -38,53 +38,53 @@ export default async function VerificationPage() {
   const latest = requests?.[0];
 
   return (
-    <main className="min-h-screen bg-gradient-to-b from-cyan-50 via-white to-sky-50 px-5 py-12">
+    <main className="min-h-screen bg-[var(--md-surface)] px-5 py-12 text-[var(--md-on-surface)]">
       <div className="mx-auto max-w-3xl">
         <Link
           href="/profile"
-          className="text-sm font-medium text-cyan-700 transition hover:text-cyan-900"
+          className="inline-flex items-center gap-1.5 rounded-full bg-[var(--md-surface-container-high)] px-4 py-2 text-sm font-semibold text-[var(--md-primary)] transition hover:bg-[var(--md-secondary-container)]"
         >
           ← 返回个人资料
         </Link>
 
-        <section className="mt-8 rounded-3xl border border-cyan-100 bg-white p-6 shadow-lg shadow-cyan-100/40 sm:p-10">
-          <span className="rounded-full bg-cyan-100 px-4 py-2 text-sm font-semibold text-cyan-700">
+        <section className="mt-8 rounded-[28px] bg-[var(--md-surface-container-low)] p-6 sm:p-10">
+          <span className="inline-block rounded-full bg-[var(--md-primary-container)] px-4 py-1.5 text-xs font-bold tracking-wider text-[var(--md-on-primary-container)]">
             CAMPUS ARCADE · 学籍认证
           </span>
 
-          <h1 className="mt-6 text-3xl font-bold tracking-tight text-slate-800">
+          <h1 className="mt-5 text-3xl font-black tracking-tight text-[var(--md-on-surface)]">
             学籍人工审核
           </h1>
 
-          <p className="mt-3 text-sm leading-7 text-slate-600">
+          <p className="mt-2.5 text-sm leading-7 text-[var(--md-on-surface-variant)]">
             填写真实姓名，并上传学生证或校园卡照片。管理员核验通过后，你的账号才会获得已认证状态。
           </p>
 
           {error ? (
-            <p className="mt-6 rounded-xl bg-red-50 p-4 text-sm text-red-700">
+            <p className="mt-6 rounded-2xl bg-[var(--md-error-container)] p-4 text-sm text-[var(--md-on-error-container)]">
               暂时无法读取申请状态，请稍后刷新。
             </p>
           ) : profile?.student_verification_status === "verified" ? (
-            <div className="mt-6 rounded-2xl border border-emerald-100 bg-emerald-50 p-5">
-              <p className="font-bold text-emerald-800">
+            <div className="mt-6 rounded-[24px] bg-emerald-100/80 p-5">
+              <p className="font-bold text-emerald-900">
                 学籍已认证
               </p>
 
-              <p className="mt-2 text-sm text-emerald-700">
+              <p className="mt-2 text-sm text-emerald-800">
                 审核确认班级：{profile.class_name || "请联系管理员补充"}
               </p>
 
-              <p className="mt-2 text-sm leading-6 text-emerald-700">
+              <p className="mt-2 text-sm leading-6 text-emerald-800">
                 成绩审核仍单独进行；学籍认证不会自动通过任何成绩。
               </p>
             </div>
           ) : latest?.status === "pending" ? (
-            <div className="mt-6 rounded-2xl border border-amber-100 bg-amber-50 p-5">
-              <p className="font-bold text-amber-800">
+            <div className="mt-6 rounded-[24px] bg-amber-100/80 p-5">
+              <p className="font-bold text-amber-900">
                 申请正在等待管理员审核
               </p>
 
-              <p className="mt-2 text-sm leading-6 text-amber-700">
+              <p className="mt-2 text-sm leading-6 text-amber-800">
                 申请提交于{" "}
                 {new Date(latest.created_at).toLocaleString("zh-CN")}。
                 审核期间不能重复提交。
@@ -93,12 +93,12 @@ export default async function VerificationPage() {
           ) : (
             <>
               {latest?.status === "rejected" && (
-                <div className="mt-6 rounded-2xl border border-red-100 bg-red-50 p-5">
-                  <p className="font-bold text-red-800">
+                <div className="mt-6 rounded-[24px] bg-[var(--md-error-container)] p-5">
+                  <p className="font-bold text-[var(--md-on-error-container)]">
                     上次申请未通过
                   </p>
 
-                  <p className="mt-2 whitespace-pre-wrap text-sm leading-6 text-red-700">
+                  <p className="mt-2 whitespace-pre-wrap text-sm leading-6 text-[var(--md-on-error-container)]">
                     {latest.reviewer_note || "请检查资料后重新提交。"}
                   </p>
                 </div>
@@ -109,7 +109,7 @@ export default async function VerificationPage() {
           )}
         </section>
 
-        <p className="mt-6 text-center text-xs text-slate-400">
+        <p className="mt-6 text-center text-xs text-[var(--md-on-surface-variant)]">
           学籍认证与游戏成绩审核分开处理
         </p>
       </div>

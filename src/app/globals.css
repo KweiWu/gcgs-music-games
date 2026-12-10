@@ -49,38 +49,92 @@
 }
 
 :root {
-  --background: oklch(1 0 0);
-  --foreground: oklch(0.145 0 0);
-  --card: oklch(1 0 0);
-  --card-foreground: oklch(0.145 0 0);
-  --popover: oklch(1 0 0);
-  --popover-foreground: oklch(0.145 0 0);
-  --primary: oklch(0.205 0 0);
-  --primary-foreground: oklch(0.985 0 0);
-  --secondary: oklch(0.97 0 0);
-  --secondary-foreground: oklch(0.205 0 0);
-  --muted: oklch(0.97 0 0);
-  --muted-foreground: oklch(0.556 0 0);
-  --accent: oklch(0.97 0 0);
-  --accent-foreground: oklch(0.205 0 0);
-  --destructive: oklch(0.577 0.245 27.325);
-  --border: oklch(0.922 0 0);
-  --input: oklch(0.922 0 0);
-  --ring: oklch(0.708 0 0);
-  --chart-1: oklch(0.87 0 0);
-  --chart-2: oklch(0.556 0 0);
-  --chart-3: oklch(0.439 0 0);
-  --chart-4: oklch(0.371 0 0);
-  --chart-5: oklch(0.269 0 0);
-  --radius: 0.625rem;
-  --sidebar: oklch(0.985 0 0);
-  --sidebar-foreground: oklch(0.145 0 0);
-  --sidebar-primary: oklch(0.205 0 0);
-  --sidebar-primary-foreground: oklch(0.985 0 0);
-  --sidebar-accent: oklch(0.97 0 0);
-  --sidebar-accent-foreground: oklch(0.205 0 0);
-  --sidebar-border: oklch(0.922 0 0);
-  --sidebar-ring: oklch(0.708 0 0);
+  /* Material You (Material Design 3) — Dynamic Teal Seed (#006874) */
+  --md-surface: #f5fafb;
+  --md-surface-dim: #d5dbdc;
+  --md-surface-bright: #f5fafb;
+  --md-surface-container-lowest: #ffffff;
+  --md-surface-container-low: #eff5f6;
+  --md-surface-container: #e9eff0;
+  --md-surface-container-high: #e3e9ea;
+  --md-surface-container-highest: #dde4e5;
+  --md-on-surface: #171d1e;
+  --md-on-surface-variant: #3f484a;
+  --md-outline: #6f797a;
+  --md-outline-variant: #bfc8ca;
+
+  --md-primary: #006874;
+  --md-on-primary: #ffffff;
+  --md-primary-container: #9eeffd;
+  --md-on-primary-container: #001f24;
+
+  --md-secondary: #4a6267;
+  --md-on-secondary: #ffffff;
+  --md-secondary-container: #cde7ec;
+  --md-on-secondary-container: #051f23;
+
+  --md-tertiary: #525e7d;
+  --md-on-tertiary: #ffffff;
+  --md-tertiary-container: #dae2ff;
+  --md-on-tertiary-container: #0e1b37;
+
+  --md-error: #ba1a1a;
+  --md-error-container: #ffdad6;
+  --md-on-error-container: #410002;
+
+  /* Material You Dark Tonal Palette (for Arcade Simulator) */
+  --md-dark-surface: #0e1415;
+  --md-dark-surface-container-low: #171d1e;
+  --md-dark-surface-container: #1b2122;
+  --md-dark-surface-container-high: #252b2c;
+  --md-dark-surface-container-highest: #303637;
+  --md-dark-on-surface: #dee3e5;
+  --md-dark-on-surface-variant: #bfc8ca;
+  --md-dark-outline: #899294;
+  --md-dark-outline-variant: #3f484a;
+  --md-dark-primary: #82d3e0;
+  --md-dark-on-primary: #00363d;
+  --md-dark-primary-container: #004f58;
+  --md-dark-on-primary-container: #9eeffd;
+  --md-dark-secondary-container: #334b4f;
+  --md-dark-on-secondary-container: #cde7ec;
+  --md-dark-tertiary: #bac6ea;
+  --md-dark-tertiary-container: #3b4664;
+  --md-dark-on-tertiary-container: #dae2ff;
+
+  /* Map shadcn semantic variables to Material You */
+  --background: var(--md-surface);
+  --foreground: var(--md-on-surface);
+  --card: var(--md-surface-container-lowest);
+  --card-foreground: var(--md-on-surface);
+  --popover: var(--md-surface-container-low);
+  --popover-foreground: var(--md-on-surface);
+  --primary: var(--md-primary);
+  --primary-foreground: var(--md-on-primary);
+  --secondary: var(--md-secondary-container);
+  --secondary-foreground: var(--md-on-secondary-container);
+  --muted: var(--md-surface-container);
+  --muted-foreground: var(--md-on-surface-variant);
+  --accent: var(--md-primary-container);
+  --accent-foreground: var(--md-on-primary-container);
+  --destructive: var(--md-error);
+  --border: var(--md-outline-variant);
+  --input: var(--md-outline-variant);
+  --ring: var(--md-primary);
+  --chart-1: #006874;
+  --chart-2: #525e7d;
+  --chart-3: #4a6267;
+  --chart-4: #82d3e0;
+  --chart-5: #bac6ea;
+  --radius: 1.25rem;
+  --sidebar: var(--md-surface-container-low);
+  --sidebar-foreground: var(--md-on-surface);
+  --sidebar-primary: var(--md-primary);
+  --sidebar-primary-foreground: var(--md-on-primary);
+  --sidebar-accent: var(--md-secondary-container);
+  --sidebar-accent-foreground: var(--md-on-secondary-container);
+  --sidebar-border: var(--md-outline-variant);
+  --sidebar-ring: var(--md-primary);
 }
 
 .dark {

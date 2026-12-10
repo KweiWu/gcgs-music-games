@@ -81,85 +81,99 @@ export default async function ProfilePage() {
       : "提交学籍认证申请 →";
 
   return (
-    <main className="min-h-screen bg-[#F0FBFC] px-6 py-12 text-[#28505B]">
+    <main className="min-h-screen bg-[var(--md-surface)] px-6 py-12 text-[var(--md-on-surface)]">
       <div className="mx-auto max-w-3xl">
         <Link
           href="/"
-          className="text-sm font-semibold text-[#168FA5] hover:underline"
+          className="inline-flex items-center gap-1.5 rounded-full bg-[var(--md-surface-container-high)] px-4 py-2 text-sm font-semibold text-[var(--md-primary)] transition hover:bg-[var(--md-secondary-container)]"
         >
           ← 返回首页
         </Link>
 
-        <section className="mt-8 rounded-3xl border border-[#D5F0F2] bg-white p-8 shadow-sm">
-          <p className="text-sm font-semibold tracking-widest text-[#19AFC2]">
+        <section className="mt-8 rounded-[28px] bg-[var(--md-surface-container-low)] p-8">
+          <p className="text-xs font-bold tracking-[0.2em] text-[var(--md-primary)]">
             PLAYER PROFILE
           </p>
 
-          <h1 className="mt-3 text-3xl font-bold">个人资料</h1>
+          <h1 className="mt-2 text-3xl font-black text-[var(--md-on-surface)]">
+            个人资料
+          </h1>
 
           <AvatarUpload
             userId={user.id}
             currentAvatar={currentAvatar}
           />
 
-          <div className="mt-8 space-y-5">
-            <div>
-              <p className="text-sm text-[#7899A1]">昵称</p>
-              <p className="mt-1 text-lg font-bold">
-                {profile?.display_name || "未设置"}
-              </p>
+          <div className="mt-8 space-y-4">
+            <div className="grid gap-4 sm:grid-cols-2">
+              <div className="rounded-[20px] bg-[var(--md-surface-container-lowest)] p-4">
+                <p className="text-xs font-semibold text-[var(--md-on-surface-variant)]">
+                  昵称
+                </p>
+                <p className="mt-1 text-lg font-bold text-[var(--md-on-surface)]">
+                  {profile?.display_name || "未设置"}
+                </p>
+              </div>
+
+              <div className="rounded-[20px] bg-[var(--md-surface-container-lowest)] p-4">
+                <p className="text-xs font-semibold text-[var(--md-on-surface-variant)]">
+                  所属学部
+                </p>
+                <p className="mt-1 font-semibold text-[var(--md-on-surface)]">
+                  {profile?.academic_program || "暂无资料"}
+                </p>
+              </div>
+
+              <div className="rounded-[20px] bg-[var(--md-surface-container-lowest)] p-4">
+                <p className="text-xs font-semibold text-[var(--md-on-surface-variant)]">
+                  班级
+                </p>
+                <p className="mt-1 font-semibold text-[var(--md-on-surface)]">
+                  {profile?.class_name || "学籍认证通过后由管理员确认"}
+                </p>
+                <p className="mt-1 text-xs text-[var(--md-on-surface-variant)]">
+                  班级信息由管理员通过学籍认证申请确认。
+                </p>
+              </div>
+
+              <div className="rounded-[20px] bg-[var(--md-surface-container-lowest)] p-4">
+                <p className="text-xs font-semibold text-[var(--md-on-surface-variant)]">
+                  邮箱
+                </p>
+                <p className="mt-1 truncate font-semibold text-[var(--md-on-surface)]">
+                  {user.email || "暂无邮箱"}
+                </p>
+              </div>
             </div>
 
-            <div>
-              <p className="text-sm text-[#7899A1]">班级</p>
-              <p className="mt-1 font-medium">
-                {profile?.class_name || "学籍认证通过后由管理员确认"}
+            <div className="rounded-[24px] bg-[var(--md-secondary-container)]/60 p-5">
+              <p className="text-xs font-bold tracking-wider text-[var(--md-on-surface-variant)]">
+                学籍认证状态
               </p>
-              <p className="mt-1 text-xs text-[#7899A1]">
-                班级信息由管理员通过学籍认证申请确认。
-              </p>
-            </div>
 
-            <div>
-              <p className="text-sm text-[#7899A1]">所属学部</p>
-              <p className="mt-1 font-medium">
-                {profile?.academic_program || "暂无资料"}
-              </p>
-            </div>
-
-            <div>
-              <p className="text-sm text-[#7899A1]">邮箱</p>
-              <p className="mt-1 font-medium">
-                {user.email || "暂无邮箱"}
-              </p>
-            </div>
-
-            <div className="rounded-2xl bg-[#F0FBFC] p-5">
-              <p className="text-sm text-[#7899A1]">学籍认证状态</p>
-
-              <p className="mt-1 font-semibold">
+              <p className="mt-1 font-bold text-[var(--md-on-secondary-container)]">
                 {verificationLabel}
               </p>
 
               <Link
                 href="/verification"
-                className="mt-3 inline-flex text-sm font-bold text-[#168FA5] hover:underline"
+                className="mt-3 inline-flex rounded-full bg-[var(--md-surface-container-lowest)] px-4 py-1.5 text-xs font-bold text-[var(--md-primary)] transition hover:brightness-95"
               >
                 {verificationLinkLabel}
               </Link>
             </div>
 
-            <div className="rounded-2xl border border-[#D5F0F2] p-5">
-              <p className="text-sm text-[#7899A1]">
+            <div className="rounded-[24px] bg-[var(--md-surface-container-lowest)] p-5">
+              <p className="text-xs font-bold tracking-wider text-[var(--md-on-surface-variant)]">
                 第三方查分器绑定
               </p>
 
               <div className="mt-2 flex flex-wrap items-center justify-between gap-3">
                 <div>
-                  <p className="font-semibold">
+                  <p className="font-bold text-[var(--md-on-surface)]">
                     水鱼查分器（Diving-Fish）
                   </p>
-                  <p className="mt-1 text-sm text-[#7899A1]">
+                  <p className="mt-1 text-sm text-[var(--md-on-surface-variant)]">
                     {waterfishConnected
                       ? "账号已成功绑定"
                       : "尚未绑定水鱼账号"}
@@ -168,39 +182,44 @@ export default async function ProfilePage() {
 
                 <Link
                   href="/api/auth/waterfish/connect"
-                  className="inline-flex rounded-xl bg-[#168FA5] px-5 py-2.5 text-sm font-bold text-white transition hover:bg-[#11788A]"
+                  className="inline-flex rounded-full bg-[var(--md-primary)] px-5 py-2.5 text-sm font-bold text-[var(--md-on-primary)] transition hover:brightness-110"
                 >
                   {waterfishConnected ? "重新绑定" : "绑定水鱼账号"}
                 </Link>
               </div>
 
-              <p className="mt-3 text-xs text-[#7899A1]">
+              <p className="mt-3 text-xs text-[var(--md-on-surface-variant)]">
                 绑定后，网站将通过授权读取你的 maimai DX 和 CHUNITHM 成绩。
               </p>
             </div>
 
             {waterfishConnected && <WaterfishRecordsPreview />}
 
-            <div>
-              <p className="text-sm text-[#7899A1]">账号状态</p>
-              <p className="mt-1 font-medium">
-                {profile?.account_status === "active"
-                  ? "正常"
-                  : profile?.account_status === "disabled"
-                    ? "已停用"
+            <div className="grid gap-4 sm:grid-cols-2">
+              <div className="rounded-[20px] bg-[var(--md-surface-container-lowest)] p-4">
+                <p className="text-xs font-semibold text-[var(--md-on-surface-variant)]">
+                  账号状态
+                </p>
+                <p className="mt-1 font-semibold text-[var(--md-on-surface)]">
+                  {profile?.account_status === "active"
+                    ? "正常"
+                    : profile?.account_status === "disabled"
+                      ? "已停用"
+                      : "暂无资料"}
+                </p>
+              </div>
+
+              <div className="rounded-[20px] bg-[var(--md-surface-container-lowest)] p-4">
+                <p className="text-xs font-semibold text-[var(--md-on-surface-variant)]">
+                  注册时间
+                </p>
+                <p className="mt-1 font-semibold text-[var(--md-on-surface)]">
+                  {profile?.created_at
+                    ? new Date(profile.created_at).toLocaleDateString("zh-CN")
                     : "暂无资料"}
-              </p>
+                </p>
+              </div>
             </div>
-          </div>
-
-          <div className="mt-8 border-t border-[#E4F3F4] pt-6">
-            <p className="text-sm text-[#7899A1]">注册时间</p>
-
-            <p className="mt-1 font-medium">
-              {profile?.created_at
-                ? new Date(profile.created_at).toLocaleDateString("zh-CN")
-                : "暂无资料"}
-            </p>
           </div>
 
           <EditProfile

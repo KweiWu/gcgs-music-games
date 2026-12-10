@@ -21,26 +21,26 @@ export default async function SubmitPage() {
   }
 
   return (
-    <main className="min-h-screen bg-gradient-to-b from-cyan-50 via-white to-sky-50 px-5 py-12">
+    <main className="min-h-screen bg-[var(--md-surface)] px-5 py-12 text-[var(--md-on-surface)]">
       <div className="mx-auto max-w-3xl">
         <Link
           href="/"
-          className="text-sm font-medium text-cyan-700 transition hover:text-cyan-900"
+          className="inline-flex items-center gap-1.5 rounded-full bg-[var(--md-surface-container-high)] px-4 py-2 text-sm font-semibold text-[var(--md-primary)] transition hover:bg-[var(--md-secondary-container)]"
         >
           ← 返回首页
         </Link>
 
-        <div className="mt-8 rounded-3xl border border-cyan-100 bg-white p-6 shadow-lg shadow-cyan-100/50 sm:p-10">
+        <div className="mt-8 rounded-[28px] bg-[var(--md-surface-container-low)] p-6 sm:p-10">
           <div className="mb-8">
-            <span className="rounded-full bg-cyan-100 px-4 py-2 text-sm font-semibold text-cyan-700">
+            <span className="inline-block rounded-full bg-[var(--md-primary-container)] px-4 py-1.5 text-xs font-bold tracking-wider text-[var(--md-on-primary-container)]">
               CAMPUS ARCADE
             </span>
 
-            <h1 className="mt-6 text-3xl font-bold tracking-tight text-slate-800">
+            <h1 className="mt-5 text-3xl font-black tracking-tight text-[var(--md-on-surface)]">
               提交游戏成绩
             </h1>
 
-            <p className="mt-3 text-sm leading-6 text-slate-500">
+            <p className="mt-2.5 text-sm leading-6 text-[var(--md-on-surface-variant)]">
               上传你的游戏成绩截图，填写成绩资料。审核通过后即可进入全校排行榜。
             </p>
           </div>
@@ -48,7 +48,7 @@ export default async function SubmitPage() {
           <ScoreSubmissionForm />
         </div>
 
-        <p className="mt-6 text-center text-xs text-slate-400">
+        <p className="mt-6 text-center text-xs text-[var(--md-on-surface-variant)]">
           CAMPUS ARCADE · 全校音游排名
         </p>
       </div>

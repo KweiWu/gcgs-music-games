@@ -102,19 +102,19 @@ export default async function AdminVerificationsPage() {
   );
 
   return (
-    <main className="min-h-screen bg-[#F2FBFC] text-[#244B59]">
-      <header className="border-b border-[#DCEFF2] bg-white px-6 py-5">
+    <main className="min-h-screen bg-[var(--md-surface)] text-[var(--md-on-surface)]">
+      <header className="sticky top-0 z-20 border-b border-[var(--md-outline-variant)]/40 bg-[var(--md-surface)]/85 px-6 py-4 backdrop-blur-md">
         <div className="mx-auto flex max-w-6xl items-center justify-between">
           <Link
             href="/"
-            className="text-xl font-bold tracking-wide"
+            className="text-lg font-black tracking-wide text-[var(--md-primary)]"
           >
-            CAMPUS ARCADE
+            ♪ CAMPUS ARCADE
           </Link>
 
           <Link
             href="/"
-            className="text-sm text-[#548895] transition hover:text-[#244B59]"
+            className="rounded-full bg-[var(--md-surface-container-high)] px-4 py-2 text-sm font-semibold text-[var(--md-on-surface-variant)] transition hover:bg-[var(--md-secondary-container)]"
           >
             返回首页
           </Link>
@@ -123,27 +123,27 @@ export default async function AdminVerificationsPage() {
 
       <section className="mx-auto max-w-6xl px-6 py-10">
         <div className="mb-8">
-          <p className="mb-2 text-sm font-semibold tracking-widest text-[#62A5B2]">
+          <p className="mb-2 text-xs font-bold tracking-[0.2em] text-[var(--md-primary)]">
             ADMINISTRATION
           </p>
 
-          <h1 className="text-3xl font-bold">
+          <h1 className="text-3xl font-black text-[var(--md-on-surface)]">
             学籍认证审核
           </h1>
 
-          <p className="mt-3 text-sm text-[#648994]">
+          <p className="mt-2.5 text-sm text-[var(--md-on-surface-variant)]">
             查看学生提交的学籍认证资料，并进行人工审核。
           </p>
         </div>
 
-        <div className="mb-6 rounded-2xl border border-[#DCEFF2] bg-white p-5">
+        <div className="mb-6 rounded-[24px] bg-[var(--md-surface-container-low)] p-6">
           <div className="flex items-center justify-between">
             <div>
-              <p className="text-sm text-[#648994]">
+              <p className="text-sm font-semibold text-[var(--md-on-surface-variant)]">
                 待审核申请
               </p>
 
-              <p className="mt-1 text-3xl font-bold">
+              <p className="mt-1 text-3xl font-black text-[var(--md-primary)]">
                 {requests.length}
               </p>
             </div>

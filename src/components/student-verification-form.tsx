@@ -128,9 +128,9 @@ export default function StudentVerificationForm() {
       <div>
         <label
           htmlFor="student-real-name"
-          className="mb-2 block text-sm font-semibold text-slate-700"
+          className="mb-2 block text-xs font-bold tracking-wider text-[var(--md-on-surface-variant)]"
         >
-          真实姓名 <span className="text-red-500">*</span>
+          真实姓名 <span className="text-[var(--md-error)]">*</span>
         </label>
 
         <input
@@ -141,17 +141,17 @@ export default function StudentVerificationForm() {
           autoComplete="name"
           value={realName}
           onChange={(event) => setRealName(event.target.value)}
-          className="w-full rounded-xl border border-cyan-100 bg-white px-4 py-3 text-sm outline-none transition focus:border-cyan-400 focus:ring-2 focus:ring-cyan-100"
+          className="w-full rounded-2xl border border-[var(--md-outline-variant)] bg-[var(--md-surface-container-lowest)] px-4 py-3 text-sm text-[var(--md-on-surface)] outline-none transition focus:border-[var(--md-primary)] focus:ring-2 focus:ring-[var(--md-primary)]/20"
           placeholder="与校园卡上的姓名一致"
         />
       </div>
 
       <div>
-        <p className="mb-2 text-sm font-semibold text-slate-700">
+        <p className="mb-2 text-xs font-bold tracking-wider text-[var(--md-on-surface-variant)]">
           班级
         </p>
 
-        <p className="rounded-xl border border-cyan-100 bg-cyan-50 px-4 py-3 text-sm text-cyan-900">
+        <p className="rounded-2xl bg-[var(--md-secondary-container)]/60 px-4 py-3 text-sm text-[var(--md-on-secondary-container)]">
           班级将使用注册时填写的个人资料，不需要重复填写。
         </p>
       </div>
@@ -159,9 +159,9 @@ export default function StudentVerificationForm() {
       <div>
         <label
           htmlFor="student-card-number"
-          className="mb-2 block text-sm font-semibold text-slate-700"
+          className="mb-2 block text-xs font-bold tracking-wider text-[var(--md-on-surface-variant)]"
         >
-          校园卡卡号 <span className="text-red-500">*</span>
+          校园卡卡号 <span className="text-[var(--md-error)]">*</span>
         </label>
 
         <input
@@ -173,23 +173,23 @@ export default function StudentVerificationForm() {
           autoComplete="off"
           value={cardNumber}
           onChange={(event) => setCardNumber(event.target.value)}
-          className="w-full rounded-xl border border-cyan-100 bg-white px-4 py-3 text-sm outline-none transition focus:border-cyan-400 focus:ring-2 focus:ring-cyan-100"
+          className="w-full rounded-2xl border border-[var(--md-outline-variant)] bg-[var(--md-surface-container-lowest)] px-4 py-3 text-sm text-[var(--md-on-surface)] outline-none transition focus:border-[var(--md-primary)] focus:ring-2 focus:ring-[var(--md-primary)]/20"
           placeholder="请输入校园卡上的卡号"
         />
 
-        <p className="mt-2 text-xs leading-5 text-slate-500">
+        <p className="mt-2 text-xs leading-5 text-[var(--md-on-surface-variant)]">
           请仔细核对卡号，确保填写准确。
         </p>
       </div>
 
-      <div className="rounded-xl bg-cyan-50 p-4 text-xs leading-6 text-cyan-900">
+      <div className="rounded-2xl bg-[var(--md-surface-container-high)] p-4 text-xs leading-6 text-[var(--md-on-surface-variant)]">
         真实姓名、班级和校园卡卡号仅用于学籍人工核验，不会公开显示。
       </div>
 
       {message && (
         <p
           role="status"
-          className="rounded-xl bg-cyan-50 p-4 text-sm leading-6 text-slate-700"
+          className="rounded-2xl bg-[var(--md-primary-container)]/60 p-4 text-sm leading-6 text-[var(--md-on-primary-container)]"
         >
           {message}
         </p>

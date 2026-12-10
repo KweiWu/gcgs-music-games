@@ -138,37 +138,70 @@
 }
 
 .dark {
-  --background: oklch(0.145 0 0);
-  --foreground: oklch(0.985 0 0);
-  --card: oklch(0.205 0 0);
-  --card-foreground: oklch(0.985 0 0);
-  --popover: oklch(0.205 0 0);
-  --popover-foreground: oklch(0.985 0 0);
-  --primary: oklch(0.922 0 0);
-  --primary-foreground: oklch(0.205 0 0);
-  --secondary: oklch(0.269 0 0);
-  --secondary-foreground: oklch(0.985 0 0);
-  --muted: oklch(0.269 0 0);
-  --muted-foreground: oklch(0.708 0 0);
-  --accent: oklch(0.269 0 0);
-  --accent-foreground: oklch(0.985 0 0);
-  --destructive: oklch(0.704 0.191 22.216);
-  --border: oklch(1 0 0 / 10%);
-  --input: oklch(1 0 0 / 15%);
-  --ring: oklch(0.556 0 0);
-  --chart-1: oklch(0.87 0 0);
-  --chart-2: oklch(0.556 0 0);
-  --chart-3: oklch(0.439 0 0);
-  --chart-4: oklch(0.371 0 0);
-  --chart-5: oklch(0.269 0 0);
-  --sidebar: oklch(0.205 0 0);
-  --sidebar-foreground: oklch(0.985 0 0);
-  --sidebar-primary: oklch(0.488 0.243 264.376);
-  --sidebar-primary-foreground: oklch(0.985 0 0);
-  --sidebar-accent: oklch(0.269 0 0);
-  --sidebar-accent-foreground: oklch(0.985 0 0);
-  --sidebar-border: oklch(1 0 0 / 10%);
-  --sidebar-ring: oklch(0.556 0 0);
+  /* Material You (Material Design 3) — Dark Tonal Palette */
+  --md-surface: #0e1415;
+  --md-surface-dim: #0e1415;
+  --md-surface-bright: #343a3b;
+  --md-surface-container-lowest: #090f10;
+  --md-surface-container-low: #171d1e;
+  --md-surface-container: #1b2122;
+  --md-surface-container-high: #252b2c;
+  --md-surface-container-highest: #303637;
+  --md-on-surface: #dee3e5;
+  --md-on-surface-variant: #bfc8ca;
+  --md-outline: #899294;
+  --md-outline-variant: #3f484a;
+
+  --md-primary: #82d3e0;
+  --md-on-primary: #00363d;
+  --md-primary-container: #004f58;
+  --md-on-primary-container: #9eeffd;
+
+  --md-secondary: #b1cbd0;
+  --md-on-secondary: #1c3438;
+  --md-secondary-container: #334b4f;
+  --md-on-secondary-container: #cde7ec;
+
+  --md-tertiary: #bac6ea;
+  --md-on-tertiary: #24304d;
+  --md-tertiary-container: #3b4664;
+  --md-on-tertiary-container: #dae2ff;
+
+  --md-error: #ffb4ab;
+  --md-error-container: #93000a;
+  --md-on-error-container: #ffdad6;
+
+  --background: var(--md-surface);
+  --foreground: var(--md-on-surface);
+  --card: var(--md-surface-container-low);
+  --card-foreground: var(--md-on-surface);
+  --popover: var(--md-surface-container);
+  --popover-foreground: var(--md-on-surface);
+  --primary: var(--md-primary);
+  --primary-foreground: var(--md-on-primary);
+  --secondary: var(--md-secondary-container);
+  --secondary-foreground: var(--md-on-secondary-container);
+  --muted: var(--md-surface-container-high);
+  --muted-foreground: var(--md-on-surface-variant);
+  --accent: var(--md-primary-container);
+  --accent-foreground: var(--md-on-primary-container);
+  --destructive: var(--md-error);
+  --border: var(--md-outline-variant);
+  --input: var(--md-outline-variant);
+  --ring: var(--md-primary);
+  --chart-1: #82d3e0;
+  --chart-2: #bac6ea;
+  --chart-3: #b1cbd0;
+  --chart-4: #9eeffd;
+  --chart-5: #dae2ff;
+  --sidebar: var(--md-surface-container-low);
+  --sidebar-foreground: var(--md-on-surface);
+  --sidebar-primary: var(--md-primary);
+  --sidebar-primary-foreground: var(--md-on-primary);
+  --sidebar-accent: var(--md-secondary-container);
+  --sidebar-accent-foreground: var(--md-on-secondary-container);
+  --sidebar-border: var(--md-outline-variant);
+  --sidebar-ring: var(--md-primary);
 }
 
 @layer base {

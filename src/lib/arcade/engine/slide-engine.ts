@@ -303,6 +303,37 @@ export function isPointNearZone(
   );
 }
 
+/**
+ * Advances sequential Slide wipe progress (0..1) along a SlidePath when a
+ * pointer touches/sweeps near checkpoints ahead of `currentProgress`.
+ * Caps single-step lookahead to 0.42 so full-circle slides cannot be cheesed,
+ * while fast palm sweeps on whiteboards advance smoothly.
+ */
+export function advanceSlideProgress(
+  path: SlidePath,
+  point: SlidePoint,
+  currentProgress: number,
+  tolerance = 19
+): number {
+  const steps = 16;
+  const maxLookahead = Math.min(1, currentProgress + 0.42);
+  let nextProgress = currentProgress;
+
+  for (let i = 0; i <= steps; i += 1) {
+    const t = i / steps;
+    if (t < currentProgress - 0.05 || t > maxLookahead) continue;
+
+    const pt = getSlidePointAt(path, t);
+    if (Math.hypot(point.x - pt.x, point.y - pt.y) <= tolerance) {
+      if (t > nextProgress) {
+        nextProgress = t;
+      }
+    }
+  }
+
+  return nextProgress;
+}
+
 export function getNearestSlideZone(
   point: SlidePoint,
   tolerance = 12

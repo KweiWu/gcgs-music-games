@@ -51,12 +51,17 @@ export default function EditProfile({ initialNickname }: EditProfileProps) {
   }
 
   return (
-    <form onSubmit={handleSubmit} className="mt-8 border-t border-[#E4F3F4] pt-6">
-      <h2 className="text-lg font-bold">编辑个人资料</h2>
+    <form
+      onSubmit={handleSubmit}
+      className="mt-8 border-t border-[var(--md-outline-variant)]/40 pt-6"
+    >
+      <h2 className="text-lg font-bold text-[var(--md-on-surface)]">
+        编辑个人资料
+      </h2>
 
       <label
         htmlFor="profile-nickname"
-        className="mt-4 block text-sm font-medium text-[#7899A1]"
+        className="mt-4 block text-xs font-bold tracking-wider text-[var(--md-on-surface-variant)]"
       >
         昵称
       </label>
@@ -67,23 +72,23 @@ export default function EditProfile({ initialNickname }: EditProfileProps) {
         onChange={(e) => setNickname(e.target.value)}
         maxLength={30}
         required
-        className="mt-2 w-full rounded-xl border border-[#CDE9EC] bg-[#F8FDFD] px-4 py-3 outline-none transition focus:border-[#19BCD0] focus:ring-2 focus:ring-[#19BCD0]/20"
+        className="mt-2 w-full rounded-2xl border border-[var(--md-outline-variant)] bg-[var(--md-surface-container-lowest)] px-4 py-3 text-sm text-[var(--md-on-surface)] outline-none transition focus:border-[var(--md-primary)] focus:ring-2 focus:ring-[var(--md-primary)]/20"
         placeholder="输入昵称"
       />
-      <p className="mt-2 text-xs text-[#7899A1]">
+      <p className="mt-2 text-xs text-[var(--md-on-surface-variant)]">
         班级由学籍认证审核确认；是否在排行榜显示由你单独控制。
       </p>
 
       <button
         type="submit"
         disabled={loading}
-        className="mt-4 rounded-full bg-[#19BCD0] px-6 py-3 font-semibold text-white transition hover:bg-[#109DB5] disabled:cursor-not-allowed disabled:opacity-50"
+        className="mt-4 rounded-full bg-[var(--md-primary)] px-6 py-2.5 text-sm font-bold text-[var(--md-on-primary)] transition hover:brightness-110 disabled:cursor-not-allowed disabled:opacity-50"
       >
         {loading ? "保存中..." : "保存资料"}
       </button>
 
       {message && (
-        <p role="status" className="mt-3 text-sm font-medium text-[#168FA5]">
+        <p role="status" className="mt-3 text-sm font-medium text-[var(--md-primary)]">
           {message}
         </p>
       )}

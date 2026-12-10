@@ -33,6 +33,7 @@ import {
   type TimingBias,
 } from "@/lib/arcade/engine/judgment-engine";
 import {
+  advanceSlideProgress,
   getSensorZoneAtPoint,
   getSlidePath,
   getSlideProgress,
@@ -436,6 +437,7 @@ interface ActiveSlide {
   judgment: Judgment;
   source: string;
   pointerId: number | null;
+  maxProgress: number;
   reachedEnd: boolean;
   reachedAt: number | null;
 }
@@ -983,6 +985,7 @@ export default function ArcadeStage({
             pointerId: pointerMatch
               ? Number(pointerMatch[1])
               : null,
+            maxProgress: 0.12,
             reachedEnd: false,
             reachedAt: null,
           });
@@ -1329,15 +1332,27 @@ export default function ArcadeStage({
         }
       }
 
-      // Slide notes that were never started become MISS.
+      // Slide notes whose Star Tap was missed still remain traceable as Slides
+      // (decoupled maimai DX behavior: auto-activate with GREAT cap so players
+      // can still wipe the track instead of losing the entire Slide immediately).
       for (const note of SLIDE_NOTES) {
         if (
           !judgedNotesRef.current.has(note.id) &&
           !activeSlidesRef.current.has(note.id) &&
+          note.endZone &&
           chartTime > note.time + JUDGMENT_WINDOW
         ) {
-          judgedNotesRef.current.add(note.id);
-          registerMiss(note.id, note.zone);
+          activeSlidesRef.current.set(note.id, {
+            noteId: note.id,
+            startZone: note.zone,
+            endZone: note.endZone,
+            judgment: "great",
+            source: "auto-track",
+            pointerId: null,
+            maxProgress: 0,
+            reachedEnd: false,
+            reachedAt: null,
+          });
         }
       }
 
@@ -1363,20 +1378,49 @@ export default function ArcadeStage({
         }
       }
 
-      // Check active Slide notes.
+      // Check active Slide notes (with sequential path progress + lenient finish).
       for (const [noteId, slide] of activeSlidesRef.current) {
         const note = SLIDE_NOTES.find(
           (item) => item.id === noteId
         );
 
-        if (!note) continue;
+        if (!note || !note.endZone) continue;
 
         const slideEnd = note.time + note.duration;
         const endOffset = chartTime - slideEnd;
 
+        // Also advance progress for any active pointer resting/sweeping on track.
+        if (activeTouchPointsRef.current.size > 0 && !slide.reachedEnd) {
+          const path = getSlidePath(
+            note.zone,
+            note.endZone,
+            note.slideShape ?? "straight",
+            note.slideSegments
+          );
+          for (const pt of activeTouchPointsRef.current.values()) {
+            const nextProg = advanceSlideProgress(
+              path,
+              pt,
+              slide.maxProgress,
+              19
+            );
+            if (nextProg > slide.maxProgress) {
+              slide.maxProgress = nextProg;
+            }
+            if (
+              slide.maxProgress >= 0.82 ||
+              (slide.maxProgress >= 0.35 &&
+                isPointNearZone(pt, slide.endZone, 19))
+            ) {
+              slide.reachedEnd = true;
+              slide.reachedAt = chartTime;
+              break;
+            }
+          }
+        }
+
         // If the gesture already reached the endpoint, complete it smoothly
-        // as soon as it enters the arrival window (no longer requires keeping
-        // the original finger held down).
+        // as soon as it enters the arrival window.
         if (
           slide.reachedEnd &&
           endOffset >= -40 &&
@@ -1387,7 +1431,11 @@ export default function ArcadeStage({
         }
 
         if (endOffset > SLIDE_END_LATE_WINDOW) {
-          failSlide(noteId);
+          if (slide.maxProgress >= 0.72) {
+            completeSlide(noteId, 130);
+          } else {
+            failSlide(noteId);
+          }
         }
       }
 
@@ -1524,24 +1572,43 @@ export default function ArcadeStage({
       );
     }
 
-    // Any finger wiping over an active Slide's endpoint completes it.
+    // Advance sequential progress along any active Slide path under the finger.
     for (const [noteId, slide] of activeSlidesRef.current) {
-      if (!isPointNearZone(point, slide.endZone, 19)) continue;
-
       const note = SLIDE_NOTES.find((item) => item.id === noteId);
-      if (!note) continue;
+      if (!note || !note.endZone) continue;
+
+      const path = getSlidePath(
+        note.zone,
+        note.endZone,
+        note.slideShape ?? "straight",
+        note.slideSegments
+      );
+
+      const nextProgress = advanceSlideProgress(
+        path,
+        point,
+        slide.maxProgress,
+        19
+      );
+      if (nextProgress > slide.maxProgress) {
+        slide.maxProgress = nextProgress;
+      }
 
       const slideEnd = note.time + note.duration;
       const endOffset = chartTime - slideEnd;
+      const hitEndZone = isPointNearZone(point, slide.endZone, 19);
 
-      slide.reachedEnd = true;
-      slide.reachedAt = chartTime;
+      if (slide.maxProgress >= 0.82 || (hitEndZone && (slide.maxProgress >= 0.35 || chartTime >= note.time))) {
+        slide.reachedEnd = true;
+        slide.reachedAt = chartTime;
+        slide.maxProgress = 1;
 
-      if (
-        endOffset >= -SLIDE_END_EARLY_WINDOW &&
-        endOffset <= SLIDE_END_LATE_WINDOW
-      ) {
-        completeSlide(noteId, endOffset);
+        if (
+          endOffset >= -SLIDE_END_EARLY_WINDOW &&
+          endOffset <= SLIDE_END_LATE_WINDOW
+        ) {
+          completeSlide(noteId, endOffset);
+        }
       }
     }
   };
@@ -2562,11 +2629,15 @@ export default function ArcadeStage({
                     {slideChevrons.map((pt, idx) => {
                       const chevronT =
                         (idx + 1) / Math.max(2, chevronCount - 1);
-                      if (
-                        slideProgress &&
-                        frameTime >= slideMoveStart &&
-                        chevronT < slideProgress.progress - 0.03
-                      ) {
+                      const timeProg =
+                        slideProgress && frameTime >= slideMoveStart
+                          ? slideProgress.progress
+                          : 0;
+                      const wipedProg = Math.max(
+                        timeProg,
+                        activeSlide?.maxProgress ?? 0
+                      );
+                      if (wipedProg > 0 && chevronT < wipedProg - 0.03) {
                         return null;
                       }
 

@@ -138,7 +138,7 @@ export default function AvatarUpload({
 
   return (
     <div className="mt-8 flex flex-col items-center">
-      <div className="flex h-28 w-28 items-center justify-center overflow-hidden rounded-full border-4 border-[#D5F0F2] bg-[#E7F9FA]">
+      <div className="flex h-28 w-28 items-center justify-center overflow-hidden rounded-full border-4 border-[var(--md-primary-container)] bg-[var(--md-surface-container-lowest)]">
         {avatarUrl ? (
           <img
             src={avatarUrl}
@@ -150,7 +150,7 @@ export default function AvatarUpload({
         )}
       </div>
 
-      <label className="mt-4 cursor-pointer rounded-full bg-[#19BCD0] px-6 py-3 font-semibold text-white transition hover:bg-[#109DB5]">
+      <label className="mt-4 cursor-pointer rounded-full bg-[var(--md-primary)] px-6 py-2.5 text-sm font-bold text-[var(--md-on-primary)] transition hover:brightness-110">
         {loading ? "上传中..." : "上传头像"}
 
         <input
@@ -162,12 +162,12 @@ export default function AvatarUpload({
         />
       </label>
 
-      <p className="mt-2 text-xs text-[#7899A1]">
+      <p className="mt-2 text-xs text-[var(--md-on-surface-variant)]">
         支持 JPG、PNG、WebP，最大 2MB
       </p>
 
       {message && (
-        <p role="status" className="mt-3 text-sm font-medium text-[#168FA5]">
+        <p role="status" className="mt-3 text-sm font-medium text-[var(--md-primary)]">
           {message}
         </p>
       )}

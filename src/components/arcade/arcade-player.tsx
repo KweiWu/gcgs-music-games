@@ -404,20 +404,20 @@ export default function ArcadePlayer() {
         onDrop={handleDrop}
         className={`rounded-[28px] border p-5 transition ${
           isDragging
-            ? "border-[var(--md-dark-primary)] bg-[var(--md-dark-primary-container)]/35"
-            : "border-[var(--md-dark-outline-variant)]/40 bg-[var(--md-dark-surface-container)]"
+            ? "border-[var(--md-primary)] bg-[var(--md-primary-container)]/35"
+            : "border-[var(--md-outline-variant)]/40 bg-[var(--md-surface-container-low)]"
         }`}
       >
         <div className="flex flex-wrap items-center justify-between gap-3">
           <div>
-            <p className="text-xs font-bold tracking-[0.25em] text-cyan-300">
+            <p className="text-xs font-bold tracking-[0.25em] text-[var(--md-primary)]">
               ASTRODX / SIMAI CHART LOADER
             </p>
-            <p className="mt-1 text-xs text-slate-400">
-              拖入或选择 <code className="text-slate-200">.adx</code> /{" "}
-              <code className="text-slate-200">.zip</code> 谱面包，或包含{" "}
-              <code className="text-slate-200">maidata.txt</code> +{" "}
-              <code className="text-slate-200">track.mp3</code>{" "}
+            <p className="mt-1 text-xs text-[var(--md-on-surface-variant)]">
+              拖入或选择 <code className="font-bold text-[var(--md-on-surface)]">.adx</code> /{" "}
+              <code className="font-bold text-[var(--md-on-surface)]">.zip</code> 谱面包，或包含{" "}
+              <code className="font-bold text-[var(--md-on-surface)]">maidata.txt</code> +{" "}
+              <code className="font-bold text-[var(--md-on-surface)]">track.mp3</code>{" "}
               的文件夹（完全在浏览器本地读取，不上传服务器）。
             </p>
           </div>
@@ -444,7 +444,7 @@ export default function ArcadePlayer() {
             <button
               type="button"
               onClick={() => fileInputRef.current?.click()}
-              className="rounded-full bg-[var(--md-dark-primary)] px-4 py-2 text-xs font-black tracking-wider text-[var(--md-dark-on-primary)] transition hover:brightness-110"
+              className="rounded-full bg-[var(--md-primary)] px-4 py-2 text-xs font-black tracking-wider text-[var(--md-on-primary)] transition hover:brightness-110"
             >
               导入 .adx / .zip
             </button>
@@ -452,7 +452,7 @@ export default function ArcadePlayer() {
             <button
               type="button"
               onClick={() => folderInputRef.current?.click()}
-              className="rounded-full bg-[var(--md-dark-secondary-container)] px-4 py-2 text-xs font-bold text-[var(--md-dark-on-secondary-container)] transition hover:brightness-110"
+              className="rounded-full bg-[var(--md-secondary-container)] px-4 py-2 text-xs font-bold text-[var(--md-on-secondary-container)] transition hover:brightness-95"
             >
               导入文件夹
             </button>
@@ -462,8 +462,8 @@ export default function ArcadePlayer() {
               onClick={() => setShowDisplaySettings((v) => !v)}
               className={`rounded-full px-4 py-2 text-xs font-bold transition ${
                 showDisplaySettings
-                  ? "bg-[var(--md-dark-tertiary-container)] text-[var(--md-dark-on-tertiary-container)]"
-                  : "bg-[var(--md-dark-surface-container-high)] text-[var(--md-dark-on-surface)] hover:bg-[var(--md-dark-surface-container-highest)]"
+                  ? "bg-[var(--md-tertiary-container)] text-[var(--md-on-tertiary-container)]"
+                  : "bg-[var(--md-surface-container-high)] text-[var(--md-on-surface)] hover:bg-[var(--md-surface-container-highest)]"
               }`}
             >
               {showDisplaySettings ? "收起显示设置" : "机台显示设置"}
@@ -473,7 +473,7 @@ export default function ArcadePlayer() {
               <button
                 type="button"
                 onClick={selectBuiltin}
-                className="rounded-full border border-[var(--md-dark-outline-variant)] px-4 py-2 text-xs font-bold text-[var(--md-dark-on-surface-variant)] transition hover:bg-[var(--md-dark-surface-container-high)]"
+                className="rounded-full border border-[var(--md-outline-variant)] px-4 py-2 text-xs font-bold text-[var(--md-on-surface-variant)] transition hover:bg-[var(--md-surface-container-high)]"
               >
                 切回内置谱面
               </button>
@@ -703,15 +703,15 @@ export default function ArcadePlayer() {
 
         {/* Maimai DX Cabinet Display Settings (机台表示设定) */}
         {showDisplaySettings && (
-          <div className="mt-4 space-y-3 rounded-[24px] bg-[var(--md-dark-surface-container-high)] p-5">
+          <div className="mt-4 space-y-3 rounded-[24px] bg-[var(--md-surface-container-high)] p-5">
             <div className="flex items-center justify-between">
-              <p className="text-xs font-black tracking-[0.22em] text-pink-300">
+              <p className="text-xs font-black tracking-[0.22em] text-[var(--md-primary)]">
                 MAIMAI DX DISPLAY SETTINGS · 机台显示设置
               </p>
               <button
                 type="button"
                 onClick={() => updateSettings(DEFAULT_ARCADE_SETTINGS)}
-                className="text-[11px] font-bold text-slate-400 hover:text-white"
+                className="text-[11px] font-bold text-[var(--md-on-surface-variant)] hover:text-[var(--md-on-surface)]"
               >
                 恢复默认
               </button>

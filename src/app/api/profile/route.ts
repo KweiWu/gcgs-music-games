@@ -1,6 +1,7 @@
 
 import { NextResponse } from "next/server";
 import { createClient } from "@/lib/supabase/server";
+import { createAdminClient } from "@/lib/supabase/admin";
 
 export async function PATCH(request: Request) {
   try {
@@ -58,14 +59,15 @@ export async function PATCH(request: Request) {
 
     const nickname = payload.nickname.trim();
 
-    if (!nickname || nickname.length > 30) {
+    if (nickname.length < 2 || nickname.length > 30) {
       return NextResponse.json(
-        { error: "昵称不能为空，且不能超过 30 个字符。" },
+        { error: "昵称长度需在 2 到 30 个字符之间。" },
         { status: 400 }
       );
     }
 
-    const { data: updatedProfile, error } = await supabase
+    const admin = createAdminClient();
+    const { data: updatedProfile, error } = await admin
       .from("profiles")
       .update({ display_name: nickname })
       .eq("user_id", user.id)

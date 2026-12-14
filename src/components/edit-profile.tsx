@@ -18,8 +18,8 @@ export default function EditProfile({ initialNickname }: EditProfileProps) {
     setMessage("");
 
     const trimmedNickname = nickname.trim();
-    if (!trimmedNickname || trimmedNickname.length > 30) {
-      setMessage("昵称不能为空，且不能超过 30 个字符。");
+    if (trimmedNickname.length < 2 || trimmedNickname.length > 30) {
+      setMessage("昵称长度需在 2 到 30 个字符之间。");
       return;
     }
 
@@ -34,10 +34,13 @@ export default function EditProfile({ initialNickname }: EditProfileProps) {
         body: JSON.stringify({ nickname: trimmedNickname }),
       });
 
-      const result = await response.json();
+      const contentType = response.headers.get("content-type") || "";
+      const result = contentType.includes("application/json")
+        ? ((await response.json()) as { error?: string })
+        : null;
 
       if (!response.ok) {
-        setMessage(result.error || "保存失败，请稍后重试。");
+        setMessage(result?.error || "保存失败，请稍后重试。");
         return;
       }
 
@@ -70,6 +73,7 @@ export default function EditProfile({ initialNickname }: EditProfileProps) {
         type="text"
         value={nickname}
         onChange={(e) => setNickname(e.target.value)}
+        minLength={2}
         maxLength={30}
         required
         className="mt-2 w-full rounded-2xl border border-[var(--md-outline-variant)] bg-[var(--md-surface-container-lowest)] px-4 py-3 text-sm text-[var(--md-on-surface)] outline-none transition focus:border-[var(--md-primary)] focus:ring-2 focus:ring-[var(--md-primary)]/20"

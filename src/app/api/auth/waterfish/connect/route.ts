@@ -9,7 +9,6 @@ const COOKIE_NAME = "waterfish_oauth_transaction";
 const SCOPES = [
   "openid",
   "profile",
-  "offline_access",
   "prober.profile.read",
   "prober.records.read",
   "chunithm.records.read",

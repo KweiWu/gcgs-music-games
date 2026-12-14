@@ -4,8 +4,10 @@ import {
   getAllWaterfishRecords,
   WaterfishApiError,
 } from "@/lib/waterfish/client";
-import { normalizeAllWaterfishRecords } from "@/lib/waterfish/normalize";
-
+import {
+  normalizeMaimaiRecords,
+  normalizeChunithmRecords,
+} from "@/lib/waterfish/normalize";
 
 export async function GET() {
   await connection();
@@ -24,24 +26,31 @@ export async function GET() {
       );
     }
 
-    const { maimai, chunithm } = await getAllWaterfishRecords(user.id);
+    const { maimai, chunithm, warnings } = await getAllWaterfishRecords(user.id);
 
-    const records = normalizeAllWaterfishRecords(maimai, chunithm);
+    const maimaiRecords = normalizeMaimaiRecords(maimai);
+    const chunithmRecords = normalizeChunithmRecords(chunithm);
+    const records = [...maimaiRecords, ...chunithmRecords];
 
     return NextResponse.json(
       {
         success: true,
         profile: {
-          username: maimai.username || chunithm.username,
-          nickname: maimai.nickname || chunithm.nickname,
-          maimaiRating: maimai.rating,
-          chunithmRating: chunithm.rating,
+          username: maimai?.username || chunithm?.username || "",
+          nickname: maimai?.nickname || chunithm?.nickname || "",
+          maimaiRating:
+            typeof maimai?.rating === "number" ? Math.floor(maimai.rating) : 0,
+          chunithmRating:
+            typeof chunithm?.rating === "number"
+              ? Number(chunithm.rating.toFixed(2))
+              : 0,
         },
         counts: {
-          maimai: maimai.records.length,
-          chunithm: chunithm.records.best.length,
+          maimai: maimaiRecords.length,
+          chunithm: chunithmRecords.length,
           total: records.length,
         },
+        warnings,
         records,
       },
       {

@@ -1,26 +1,28 @@
-﻿
 import { createHash, randomBytes } from "node:crypto";
-import { NextRequest, NextResponse } from "next/server";
+import { NextRequest, NextResponse, connection } from "next/server";
 import { createClient } from "@/lib/supabase/server";
 import { encryptToken } from "@/lib/crypto";
 
 const AUTH_ISSUER = "https://auth.diving-fish.com";
-
-const REDIRECT_URI =
-  process.env.WATERFISH_REDIRECT_URI ||
-  "https://cgs-music-game-ranking.netlify.app/api/auth/waterfish/callback";
-
 const COOKIE_NAME = "waterfish_oauth_transaction";
 
 const SCOPES = [
   "openid",
   "profile",
+  "offline_access",
   "prober.profile.read",
   "prober.records.read",
   "chunithm.records.read",
 ].join(" ");
 
+function resolveRedirectUri(request: NextRequest): string {
+  const configured = process.env.WATERFISH_REDIRECT_URI?.trim();
+  if (configured) return configured;
+  return new URL("/api/auth/waterfish/callback", request.nextUrl.origin).toString();
+}
+
 export async function GET(request: NextRequest) {
+  await connection();
   try {
     const supabase = await createClient();
 
@@ -32,12 +34,16 @@ export async function GET(request: NextRequest) {
       return NextResponse.redirect(new URL("/login", request.url));
     }
 
-    const clientId = process.env.WATERFISH_CLIENT_ID;
+    const clientId = process.env.WATERFISH_CLIENT_ID?.trim();
 
     if (!clientId) {
-      throw new Error("Waterfish OAuth client ID is missing.");
+      console.error("Waterfish OAuth connect failed: WATERFISH_CLIENT_ID is missing.");
+      return NextResponse.redirect(
+        new URL("/profile?waterfish=missing_config", request.url)
+      );
     }
 
+    const redirectUri = resolveRedirectUri(request);
     const verifier = randomBytes(48).toString("base64url");
 
     const challenge = createHash("sha256")
@@ -50,16 +56,19 @@ export async function GET(request: NextRequest) {
       userId: user.id,
       state,
       verifier,
+      redirectUri,
       createdAt: Date.now(),
     };
 
     const discoveryResponse = await fetch(
       `${AUTH_ISSUER}/.well-known/openid-configuration`,
-      { cache: "no-store" }
+      { cache: "no-store", signal: AbortSignal.timeout(12_000) }
     );
 
     if (!discoveryResponse.ok) {
-      throw new Error("Unable to load Waterfish OAuth configuration.");
+      throw new Error(
+        `Unable to load Waterfish OAuth configuration (HTTP ${discoveryResponse.status}).`
+      );
     }
 
     const discovery = await discoveryResponse.json();
@@ -71,14 +80,12 @@ export async function GET(request: NextRequest) {
       throw new Error("Invalid Waterfish authorization endpoint.");
     }
 
-    const authorizationUrl = new URL(
-      discovery.authorization_endpoint
-    );
+    const authorizationUrl = new URL(discovery.authorization_endpoint);
 
     authorizationUrl.search = new URLSearchParams({
       response_type: "code",
       client_id: clientId,
-      redirect_uri: REDIRECT_URI,
+      redirect_uri: redirectUri,
       scope: SCOPES,
       state,
       code_challenge: challenge,
@@ -100,7 +107,8 @@ export async function GET(request: NextRequest) {
     );
 
     return response;
-  } catch {
+  } catch (error) {
+    console.error("Waterfish OAuth connect error:", error);
     return NextResponse.redirect(
       new URL("/profile?waterfish=oauth_error", request.url)
     );

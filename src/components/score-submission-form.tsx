@@ -4,6 +4,13 @@
 import { useState } from "react";
 import { createClient } from "@/lib/supabase/client";
 
+type ChartMatch = {
+  id: string;
+  song_title: string;
+  difficulty: string;
+  identity_type: "official" | "manual" | "legacy";
+};
+
 export default function ScoreSubmissionForm() {
   const [game, setGame] = useState("maimai_dx");
   const [songTitle, setSongTitle] = useState("");
@@ -19,7 +26,6 @@ export default function ScoreSubmissionForm() {
   const [success, setSuccess] = useState(false);
 
   const isMaimai = game === "maimai_dx";
-
   const ratingMax = isMaimai ? 16500 : 17.502;
 
   async function handleSubmit(e: React.FormEvent<HTMLFormElement>) {
@@ -42,10 +48,12 @@ export default function ScoreSubmissionForm() {
       return;
     }
 
+    const title = songTitle.trim();
     const ratingValue = Number(rating);
     const scoreValue = Number(score);
+    const normalizedDifficulty = difficulty.trim().toUpperCase();
 
-    if (!songTitle.trim()) {
+    if (!title) {
       setMessage("请输入歌曲名称。");
       return;
     }
@@ -119,6 +127,76 @@ export default function ScoreSubmissionForm() {
         throw new Error("请先完成学籍认证并填写班级，才能提交成绩。");
       }
 
+      // 只匹配正式曲目，不自动使用历史 legacy 曲目。
+      const { data: charts, error: chartError } = await supabase
+        .from("charts")
+        .select("id, song_title, difficulty, identity_type")
+        .eq("game", game)
+        .in("identity_type", ["official", "manual"]);
+
+      if (chartError) {
+        throw new Error(`查询曲目失败：${chartError.message}`);
+      }
+
+      const normalizedTitle = title.toLocaleLowerCase();
+
+      const matches = ((charts ?? []) as ChartMatch[]).filter((chart) => {
+        return (
+          chart.song_title.trim().toLocaleLowerCase() === normalizedTitle &&
+          chart.difficulty.trim().toUpperCase() === normalizedDifficulty
+        );
+      });
+
+      if (matches.length !== 1) {
+        // 没有唯一匹配曲目：创建曲目申请，不上传截图，也不提交成绩。
+        const { data: pendingRequests, error: pendingError } = await supabase
+          .from("chart_requests")
+          .select("id, song_title, difficulty")
+          .eq("user_id", user.id)
+          .eq("status", "pending")
+          .limit(1);
+
+        if (pendingError) {
+          throw new Error(`查询待审核曲目申请失败：${pendingError.message}`);
+        }
+
+        if (pendingRequests && pendingRequests.length > 0) {
+          throw new Error(
+            `你已有一条待审核的曲目申请（${pendingRequests[0].song_title} - ${pendingRequests[0].difficulty}）。请等待审核完成后再申请其他曲目。`
+          );
+        }
+
+        const { error: requestError } = await supabase
+          .from("chart_requests")
+          .insert({
+            user_id: user.id,
+            game,
+            song_title: title,
+            difficulty: difficulty.trim(),
+            status: "pending",
+          });
+
+        if (requestError) {
+          if (requestError.code === "23505") {
+            throw new Error("你已有一条待审核的曲目申请，请等待审核完成。");
+          }
+
+          throw new Error(`曲目申请提交失败：${requestError.message}`);
+        }
+
+        setSuccess(true);
+        setMessage(
+          matches.length === 0
+            ? "暂未找到这首曲目的正式记录，已提交曲目申请。管理员审核通过后，请重新提交成绩。截图尚未上传。"
+            : "找到多个同名同难度曲目，无法安全确定具体曲目。已提交曲目申请，请等待管理员审核。截图尚未上传。"
+        );
+
+        return;
+      }
+
+      const chartId = matches[0].id;
+
+      // 只有确认唯一曲目后才上传截图。
       const extension = image.type === "image/png" ? "png" : "jpg";
       imagePath = `${user.id}/${crypto.randomUUID()}.${extension}`;
 
@@ -138,9 +216,10 @@ export default function ScoreSubmissionForm() {
         .from("score_submissions")
         .insert({
           user_id: user.id,
+          chart_id: chartId,
           game,
-          song_title: songTitle.trim(),
-          difficulty,
+          song_title: title,
+          difficulty: difficulty.trim(),
           score: scoreValue,
           rating: ratingValue,
           achieved_on: achievedOn,
@@ -210,7 +289,7 @@ export default function ScoreSubmissionForm() {
         <input
           type="text"
           required
-          maxLength={200}
+          maxLength={120}
           value={songTitle}
           onChange={(e) => setSongTitle(e.target.value)}
           placeholder="请输入歌曲名称"
@@ -324,7 +403,8 @@ export default function ScoreSubmissionForm() {
       )}
 
       <div className="rounded-xl bg-amber-50 p-4 text-sm leading-6 text-amber-700">
-        提交的成绩会先进入待审核状态。只有完成学籍认证的学生才能提交成绩；
+        提交的成绩会先进入待审核状态。只有完成学籍认证的学生才能提交成绩。
+        曲目不存在时，需要先申请曲目并等待管理员审核。
         成绩审核通过后，才会进入正式排行榜。
       </div>
 
@@ -333,7 +413,7 @@ export default function ScoreSubmissionForm() {
         disabled={loading}
         className="w-full rounded-xl bg-cyan-600 px-5 py-3.5 font-semibold text-white transition hover:bg-cyan-700 disabled:cursor-not-allowed disabled:opacity-60"
       >
-        {loading ? "正在提交……" : "提交成绩"}
+        {loading ? "正在提交…" : "提交成绩"}
       </button>
     </form>
   );

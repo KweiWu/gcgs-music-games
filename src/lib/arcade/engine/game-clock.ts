@@ -56,28 +56,6 @@ export class GameClock {
     this.audioStartSec = Math.max(0, ms) / 1000;
   }
 
-  async loadAudioUrl(url: string) {
-    if (!this.context) {
-      const AudioContextClass =
-        window.AudioContext ||
-        (
-          window as typeof window & {
-            webkitAudioContext?: typeof AudioContext;
-          }
-        ).webkitAudioContext;
-
-      if (!AudioContextClass) {
-        throw new Error("Web Audio API is not supported.");
-      }
-
-      this.context = new AudioContextClass();
-    }
-
-    const response = await fetch(url);
-    const arrayBuffer = await response.arrayBuffer();
-    this.audioBuffer = await this.context.decodeAudioData(arrayBuffer);
-  }
-
   async start() {
     if (!this.context) {
       const AudioContextClass =

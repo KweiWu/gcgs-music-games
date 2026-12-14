@@ -1,4 +1,3 @@
-﻿
 "use client";
 
 import { useState } from "react";
@@ -8,6 +7,8 @@ type WaterfishRecord = {
   songTitle: string;
   difficulty: string;
   difficultyIndex: number;
+  level: string;
+  chartType?: string;
   score: number;
   rating: number;
   chartConstant: number;
@@ -32,6 +33,10 @@ type RecordsResponse = {
     chunithm: number;
     total: number;
   };
+  warnings?: {
+    maimai?: string;
+    chunithm?: string;
+  };
   records: WaterfishRecord[];
   error?: string;
   code?: string;
@@ -39,9 +44,13 @@ type RecordsResponse = {
 
 type GameTab = "maimai" | "chunithm";
 
+const PAGE_SIZE = 50;
+
 export default function WaterfishRecordsPreview() {
   const [data, setData] = useState<RecordsResponse | null>(null);
   const [activeGame, setActiveGame] = useState<GameTab>("maimai");
+  const [searchQuery, setSearchQuery] = useState("");
+  const [visibleCount, setVisibleCount] = useState(PAGE_SIZE);
   const [loading, setLoading] = useState(false);
   const [error, setError] = useState("");
 
@@ -55,13 +64,27 @@ export default function WaterfishRecordsPreview() {
         cache: "no-store",
       });
 
-      const result = (await response.json()) as RecordsResponse;
+      const contentType = response.headers.get("content-type") || "";
+      let result: RecordsResponse | null = null;
+      if (contentType.includes("application/json")) {
+        try {
+          result = (await response.json()) as RecordsResponse;
+        } catch {
+          result = null;
+        }
+      }
 
-      if (!response.ok || !result.success) {
-        throw new Error(result.error || "读取水鱼成绩失败。");
+      if (!response.ok || !result?.success) {
+        throw new Error(
+          result?.error || `读取水鱼成绩失败（HTTP ${response.status}）。`
+        );
       }
 
       setData(result);
+      setVisibleCount(PAGE_SIZE);
+      if (result.counts.maimai === 0 && result.counts.chunithm > 0) {
+        setActiveGame("chunithm");
+      }
     } catch (err) {
       setError(
         err instanceof Error
@@ -73,22 +96,41 @@ export default function WaterfishRecordsPreview() {
     }
   }
 
+  const normalizedQuery = searchQuery.trim().toLowerCase();
+
   const records =
-    data?.records.filter((record) => record.game === activeGame) ?? [];
+    data?.records.filter((record) => {
+      if (record.game !== activeGame) return false;
+      if (!normalizedQuery) return true;
+      return (
+        record.songTitle.toLowerCase().includes(normalizedQuery) ||
+        record.difficulty.toLowerCase().includes(normalizedQuery) ||
+        record.level.toLowerCase().includes(normalizedQuery) ||
+        String(record.chartConstant).includes(normalizedQuery)
+      );
+    }) ?? [];
+
+  const visibleRecords = records.slice(0, visibleCount);
+  const remainingCount = Math.max(0, records.length - visibleRecords.length);
 
   const currentCount =
     activeGame === "maimai"
-      ? data?.counts.maimai
-      : data?.counts.chunithm;
+      ? data?.counts.maimai ?? 0
+      : data?.counts.chunithm ?? 0;
+
+  const activeWarning =
+    activeGame === "maimai"
+      ? data?.warnings?.maimai
+      : data?.warnings?.chunithm;
 
   return (
-    <section className="mt-6 rounded-2xl border border-[#D5F0F2] bg-white p-5">
+    <section className="mt-6 rounded-[24px] bg-[var(--md-surface-container-lowest)] p-5">
       <div className="flex flex-wrap items-center justify-between gap-3">
         <div>
-          <p className="text-sm text-[#7899A1]">
+          <p className="text-xs font-bold tracking-[0.2em] text-[var(--md-primary)]">
             WATERFISH RECORDS
           </p>
-          <h2 className="mt-1 text-xl font-bold">
+          <h2 className="mt-1 text-xl font-black text-[var(--md-on-surface)]">
             水鱼成绩预览
           </h2>
         </div>
@@ -108,7 +150,7 @@ export default function WaterfishRecordsPreview() {
       </div>
 
       <p className="mt-2 text-sm text-[var(--md-on-surface-variant)]">
-        从已绑定的水鱼账号读取成绩，仅供查看，不会自动提交到排行榜。
+        从已绑定的水鱼账号读取成绩（按单曲 Rating 降序展示），仅供查看，不会自动提交到排行榜。
       </p>
 
       {error && (
@@ -124,7 +166,7 @@ export default function WaterfishRecordsPreview() {
               水鱼账号
             </p>
             <p className="mt-1 font-bold text-[var(--md-on-surface)]">
-              {data.profile.nickname || data.profile.username}
+              {data.profile.nickname || data.profile.username || "已绑定用户"}
             </p>
             <p className="mt-1 text-xs text-[var(--md-on-surface-variant)]">
               共读取 {data.counts.total} 条成绩
@@ -134,130 +176,181 @@ export default function WaterfishRecordsPreview() {
           <div className="mt-5 grid grid-cols-2 gap-3">
             <button
               type="button"
-              onClick={() => setActiveGame("maimai")}
+              onClick={() => {
+                setActiveGame("maimai");
+                setVisibleCount(PAGE_SIZE);
+              }}
               className={`rounded-2xl border p-3.5 text-left transition ${
                 activeGame === "maimai"
                   ? "border-[var(--md-primary)] bg-[var(--md-primary-container)]/50"
-                  : "border-[var(--md-outline-variant)]/50 bg-[var(--md-surface-container-lowest)]"
+                  : "border-[var(--md-outline-variant)]/50 bg-[var(--md-surface-container-low)]"
               }`}
             >
-              <p className="text-sm font-bold text-[var(--md-on-surface)]">maimai DX</p>
+              <p className="text-sm font-bold text-[var(--md-on-surface)]">
+                maimai DX
+              </p>
               <p className="mt-1 text-xs text-[var(--md-on-surface-variant)]">
                 {data.counts.maimai} 条成绩
               </p>
               <p className="mt-2 text-lg font-black text-[var(--md-primary)]">
                 {data.profile.maimaiRating}
               </p>
-              <p className="text-xs text-[var(--md-on-surface-variant)]">Rating</p>
+              <p className="text-xs text-[var(--md-on-surface-variant)]">
+                Rating
+              </p>
             </button>
 
             <button
               type="button"
-              onClick={() => setActiveGame("chunithm")}
+              onClick={() => {
+                setActiveGame("chunithm");
+                setVisibleCount(PAGE_SIZE);
+              }}
               className={`rounded-2xl border p-3.5 text-left transition ${
                 activeGame === "chunithm"
                   ? "border-[var(--md-tertiary)] bg-[var(--md-tertiary-container)]/60"
-                  : "border-[var(--md-outline-variant)]/50 bg-[var(--md-surface-container-lowest)]"
+                  : "border-[var(--md-outline-variant)]/50 bg-[var(--md-surface-container-low)]"
               }`}
             >
-              <p className="text-sm font-bold text-[var(--md-on-surface)]">CHUNITHM</p>
+              <p className="text-sm font-bold text-[var(--md-on-surface)]">
+                CHUNITHM
+              </p>
               <p className="mt-1 text-xs text-[var(--md-on-surface-variant)]">
                 {data.counts.chunithm} 条成绩
               </p>
               <p className="mt-2 text-lg font-black text-[var(--md-tertiary)]">
-                {data.profile.chunithmRating}
+                {data.profile.chunithmRating.toFixed(2)}
               </p>
-              <p className="text-xs text-[var(--md-on-surface-variant)]">Rating</p>
+              <p className="text-xs text-[var(--md-on-surface-variant)]">
+                Rating
+              </p>
             </button>
           </div>
 
-          <div className="mt-5 flex items-center justify-between">
+          {activeWarning && (
+            <div className="mt-4 rounded-2xl bg-[var(--md-secondary-container)]/70 px-4 py-3 text-xs font-medium text-[var(--md-on-secondary-container)]">
+              提示：{activeWarning}
+            </div>
+          )}
+
+          <div className="mt-5 flex flex-wrap items-center justify-between gap-3">
             <h3 className="font-bold text-[var(--md-on-surface)]">
               {activeGame === "maimai"
                 ? "maimai DX 成绩"
                 : "CHUNITHM 成绩"}
             </h3>
-            <span className="text-sm text-[var(--md-on-surface-variant)]">
-              {currentCount} 条
-            </span>
+
+            <div className="flex items-center gap-3">
+              <input
+                type="search"
+                value={searchQuery}
+                onChange={(e) => {
+                  setSearchQuery(e.target.value);
+                  setVisibleCount(PAGE_SIZE);
+                }}
+                placeholder="筛选曲名、难度或定数..."
+                className="w-44 rounded-full border border-[var(--md-outline-variant)] bg-[var(--md-surface-container-low)] px-3.5 py-1.5 text-xs text-[var(--md-on-surface)] outline-none placeholder:text-[var(--md-on-surface-variant)] focus:border-[var(--md-primary)] sm:w-56"
+              />
+              <span className="text-sm text-[var(--md-on-surface-variant)]">
+                {normalizedQuery
+                  ? `${records.length} / ${currentCount} 条`
+                  : `${currentCount} 条`}
+              </span>
+            </div>
           </div>
 
-          <div className="mt-3 space-y-3">
+          <div className="mt-3 max-h-[540px] space-y-3 overflow-y-auto pr-1">
             {records.length === 0 ? (
               <div className="rounded-2xl bg-[var(--md-surface-container-high)] p-5 text-center text-sm text-[var(--md-on-surface-variant)]">
-                暂无成绩记录。
+                {normalizedQuery ? "没有匹配的曲目记录。" : "暂无成绩记录。"}
               </div>
             ) : (
-              records.map((record, index) => (
-                <article
-                  key={`${record.game}-${record.chartId ?? record.songId ?? record.songTitle}-${record.difficultyIndex}-${index}`}
-                  className="rounded-xl border border-[#E4F3F4] p-4"
-                >
-                  <div className="flex flex-wrap items-start justify-between gap-3">
-                    <div className="min-w-0 flex-1">
-                      <p className="break-words font-bold">
-                        {record.songTitle}
-                      </p>
-                      <p className="mt-1 text-sm text-[#7899A1]">
-                        {record.difficulty} · 定数 {record.chartConstant}
-                      </p>
-                    </div>
-
-                    <div className="text-right">
-                      <p className="text-lg font-bold text-[#168FA5]">
-                        {record.rating}
-                      </p>
-                      <p className="text-xs text-[#7899A1]">
-                        Rating
-                      </p>
-                    </div>
-                  </div>
-
-                  <div className="mt-3 grid grid-cols-2 gap-3 border-t border-[#E4F3F4] pt-3">
-                    <div>
-                      <p className="text-xs text-[#7899A1]">
-                        {activeGame === "maimai"
-                          ? "DX Score"
-                          : "Score"}
-                      </p>
-                      <p className="font-semibold">
-                        {record.score.toLocaleString("en-US")}
-                      </p>
-                    </div>
-
-                    {record.achievementRate !== undefined && (
-                      <div>
-                        <p className="text-xs text-[#7899A1]">
-                          Achievement
+              <>
+                {visibleRecords.map((record, index) => (
+                  <article
+                    key={`${record.game}-${record.chartId ?? record.songId ?? record.songTitle}-${record.difficultyIndex}-${index}`}
+                    className="rounded-2xl border border-[var(--md-outline-variant)]/40 bg-[var(--md-surface-container-low)] p-4"
+                  >
+                    <div className="flex flex-wrap items-start justify-between gap-3">
+                      <div className="min-w-0 flex-1">
+                        <p className="break-words font-bold text-[var(--md-on-surface)]">
+                          {record.songTitle}
                         </p>
-                        <p className="font-semibold">
-                          {record.achievementRate.toFixed(4)}%
+                        <p className="mt-1 text-sm text-[var(--md-on-surface-variant)]">
+                          {record.difficulty}
+                          {record.chartType ? ` · ${record.chartType}` : ""} · Lv.
+                          {record.level} · 定数 {record.chartConstant}
                         </p>
                       </div>
-                    )}
 
-                    <div>
-                      <p className="text-xs text-[#7899A1]">
-                        Full Combo
-                      </p>
-                      <p className="font-semibold">
-                        {record.comboStatus || "—"}
-                      </p>
-                    </div>
-
-                    {record.syncStatus && (
-                      <div>
-                        <p className="text-xs text-[#7899A1]">
-                          Sync
+                      <div className="text-right">
+                        <p className="text-lg font-black text-[var(--md-primary)]">
+                          {record.game === "chunithm"
+                            ? record.rating.toFixed(2)
+                            : record.rating}
                         </p>
-                        <p className="font-semibold">
-                          {record.syncStatus}
+                        <p className="text-xs text-[var(--md-on-surface-variant)]">
+                          Rating
                         </p>
                       </div>
-                    )}
+                    </div>
+
+                    <div className="mt-3 grid grid-cols-2 gap-3 border-t border-[var(--md-outline-variant)]/35 pt-3 sm:grid-cols-4">
+                      <div>
+                        <p className="text-xs text-[var(--md-on-surface-variant)]">
+                          {activeGame === "maimai" ? "DX Score" : "Score"}
+                        </p>
+                        <p className="font-semibold text-[var(--md-on-surface)]">
+                          {record.score.toLocaleString("en-US")}
+                        </p>
+                      </div>
+
+                      {record.achievementRate !== undefined && (
+                        <div>
+                          <p className="text-xs text-[var(--md-on-surface-variant)]">
+                            Achievement
+                          </p>
+                          <p className="font-semibold text-[var(--md-on-surface)]">
+                            {record.achievementRate.toFixed(4)}%
+                          </p>
+                        </div>
+                      )}
+
+                      <div>
+                        <p className="text-xs text-[var(--md-on-surface-variant)]">
+                          Full Combo
+                        </p>
+                        <p className="font-semibold text-[var(--md-on-surface)]">
+                          {record.comboStatus || "—"}
+                        </p>
+                      </div>
+
+                      {record.syncStatus && (
+                        <div>
+                          <p className="text-xs text-[var(--md-on-surface-variant)]">
+                            Sync
+                          </p>
+                          <p className="font-semibold text-[var(--md-on-surface)]">
+                            {record.syncStatus}
+                          </p>
+                        </div>
+                      )}
+                    </div>
+                  </article>
+                ))}
+
+                {remainingCount > 0 && (
+                  <div className="pt-2 text-center">
+                    <button
+                      type="button"
+                      onClick={() => setVisibleCount((prev) => prev + PAGE_SIZE)}
+                      className="rounded-full border border-[var(--md-outline-variant)] bg-[var(--md-surface-container-low)] px-5 py-2 text-xs font-bold text-[var(--md-on-surface)] transition hover:border-[var(--md-primary)] hover:text-[var(--md-primary)]"
+                    >
+                      加载更多（剩余 {remainingCount} 条）
+                    </button>
                   </div>
-                </article>
-              ))
+                )}
+              </>
             )}
           </div>
         </>

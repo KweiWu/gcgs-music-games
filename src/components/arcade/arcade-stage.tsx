@@ -580,11 +580,17 @@ export default function ArcadeStage({
 
   const arenaRef = useRef<HTMLDivElement | null>(null);
   const fieldRef = useRef<HTMLDivElement | null>(null);
-  const [isFullscreen, setIsFullscreen] = useState(false);
+  const [isNativeFullscreen, setIsNativeFullscreen] = useState(false);
+  const [isPseudoFullscreen, setIsPseudoFullscreen] = useState(false);
+  const isFullscreen = isNativeFullscreen || isPseudoFullscreen;
 
   useEffect(() => {
     function handleFullscreenChange() {
-      setIsFullscreen(document.fullscreenElement === fieldRef.current);
+      const active = document.fullscreenElement === fieldRef.current;
+      setIsNativeFullscreen(active);
+      if (!active) {
+        setIsPseudoFullscreen(false);
+      }
     }
 
     document.addEventListener("fullscreenchange", handleFullscreenChange);
@@ -600,16 +606,32 @@ export default function ArcadeStage({
     const target = fieldRef.current;
     if (!target) return;
 
-    try {
-      if (document.fullscreenElement === target) {
+    if (document.fullscreenElement === target) {
+      try {
         await document.exitFullscreen();
-      } else if (target.requestFullscreen) {
+      } catch {
+        setIsNativeFullscreen(false);
+      }
+      setIsPseudoFullscreen(false);
+      return;
+    }
+
+    if (isPseudoFullscreen) {
+      setIsPseudoFullscreen(false);
+      return;
+    }
+
+    try {
+      if (target.requestFullscreen) {
         await target.requestFullscreen();
+        return;
       }
     } catch {
-      // Ignore fullscreen permission errors.
+      // Fallback to CSS viewport fullscreen (e.g. inside sandboxed iframes or iOS Safari).
     }
-  }, []);
+
+    setIsPseudoFullscreen(true);
+  }, [isPseudoFullscreen]);
 
   statusRef.current = status;
 
@@ -1802,7 +1824,9 @@ export default function ArcadeStage({
         style={{ WebkitTouchCallout: "none" }}
         className={`relative flex touch-none select-none flex-col items-center overflow-hidden border border-white/10 bg-[#050A14] ${
           isFullscreen
-            ? "h-screen w-screen justify-end gap-3 rounded-none px-4 pb-6 pt-[10vh]"
+            ? `${
+                isPseudoFullscreen ? "fixed inset-0 z-[100]" : ""
+              } h-screen w-screen justify-end gap-3 rounded-none px-4 pb-6 pt-[10vh]`
             : "min-h-[600px] justify-center rounded-3xl p-4 md:min-h-[760px] md:p-6"
         }`}
       >

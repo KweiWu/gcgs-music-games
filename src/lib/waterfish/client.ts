@@ -1,12 +1,13 @@
-﻿import "server-only";
+import "server-only";
 
 import { createAdminClient } from "@/lib/supabase/admin";
-import { decryptToken } from "@/lib/crypto";
+import { decryptToken, encryptToken } from "@/lib/crypto";
 import type {
   WaterfishMaimaiResponse,
   WaterfishChunithmResponse,
 } from "./types";
 
+const AUTH_ISSUER = "https://auth.diving-fish.com";
 const API_BASE = "https://www.diving-fish.com/api";
 
 export type WaterfishErrorCode =
@@ -29,15 +30,22 @@ export class WaterfishApiError extends Error {
 
 interface StoredConnection {
   encrypted_access_token: string;
+  encrypted_refresh_token: string | null;
   expires_at: string | null;
 }
 
-async function getAccessToken(userId: string): Promise<string> {
+interface RefreshTokenResponse {
+  access_token?: string;
+  refresh_token?: string;
+  expires_in?: number;
+}
+
+async function getStoredConnection(userId: string): Promise<StoredConnection> {
   const supabase = createAdminClient();
 
   const { data, error } = await supabase
     .from("provider_connections")
-    .select("encrypted_access_token, expires_at")
+    .select("encrypted_access_token, encrypted_refresh_token, expires_at")
     .eq("user_id", userId)
     .eq("provider", "waterfish")
     .maybeSingle();
@@ -56,24 +64,184 @@ async function getAccessToken(userId: string): Promise<string> {
     );
   }
 
-  const connection = data as StoredConnection;
+  return data as StoredConnection;
+}
 
-  if (
-    connection.expires_at &&
-    new Date(connection.expires_at).getTime() <= Date.now() + 30_000
-  ) {
+const inFlightRefreshes = new Map<string, Promise<string>>();
+
+async function performRefreshAccessToken(
+  userId: string,
+  connection: StoredConnection
+): Promise<string> {
+  if (!connection.encrypted_refresh_token) {
     throw new WaterfishApiError(
       "TOKEN_EXPIRED",
-      "水鱼授权已过期，需要刷新授权令牌。"
+      "水鱼授权已过期，请点击「重新绑定」重新授权。"
     );
   }
 
+  const clientId = process.env.WATERFISH_CLIENT_ID?.trim();
+  const clientSecret = process.env.WATERFISH_CLIENT_SECRET?.trim();
+
+  if (!clientId || !clientSecret) {
+    throw new WaterfishApiError(
+      "PROVIDER_ERROR",
+      "服务端缺少水鱼 OAuth 配置，无法刷新授权。"
+    );
+  }
+
+  let refreshToken: string;
   try {
-    return decryptToken(connection.encrypted_access_token);
+    refreshToken = decryptToken(connection.encrypted_refresh_token);
+  } catch {
+    throw new WaterfishApiError(
+      "TOKEN_EXPIRED",
+      "水鱼刷新令牌失效，请点击「重新绑定」重新授权。"
+    );
+  }
+
+  let tokenEndpoint: URL;
+  try {
+    const discoveryRes = await fetch(
+      `${AUTH_ISSUER}/.well-known/openid-configuration`,
+      { cache: "no-store", signal: AbortSignal.timeout(10_000) }
+    );
+
+    if (!discoveryRes.ok) {
+      throw new Error(`Discovery HTTP ${discoveryRes.status}`);
+    }
+
+    const discovery = await discoveryRes.json();
+    if (typeof discovery.token_endpoint !== "string") {
+      throw new Error("Missing token_endpoint");
+    }
+
+    tokenEndpoint = new URL(discovery.token_endpoint);
+    if (tokenEndpoint.origin !== AUTH_ISSUER) {
+      throw new Error("Unexpected token endpoint origin");
+    }
   } catch {
     throw new WaterfishApiError(
       "PROVIDER_ERROR",
-      "水鱼授权凭据解密失败。"
+      "暂时无法连接水鱼认证服务以刷新令牌，请稍后重试。"
+    );
+  }
+
+  let tokenRes: Response;
+  try {
+    tokenRes = await fetch(tokenEndpoint, {
+      method: "POST",
+      headers: {
+        "Content-Type": "application/x-www-form-urlencoded",
+        Accept: "application/json",
+      },
+      body: new URLSearchParams({
+        grant_type: "refresh_token",
+        refresh_token: refreshToken,
+        client_id: clientId,
+        client_secret: clientSecret,
+      }),
+      cache: "no-store",
+      signal: AbortSignal.timeout(12_000),
+    });
+  } catch {
+    throw new WaterfishApiError(
+      "PROVIDER_ERROR",
+      "刷新水鱼授权令牌超时，请稍后重试。"
+    );
+  }
+
+  if (tokenRes.status === 400 || tokenRes.status === 401) {
+    throw new WaterfishApiError(
+      "TOKEN_EXPIRED",
+      "水鱼授权已失效，请点击「重新绑定」重新授权。"
+    );
+  }
+
+  if (!tokenRes.ok) {
+    throw new WaterfishApiError(
+      "PROVIDER_ERROR",
+      `刷新水鱼授权失败（HTTP ${tokenRes.status}）。`
+    );
+  }
+
+  const tokens = (await tokenRes.json()) as RefreshTokenResponse;
+  if (!tokens.access_token) {
+    throw new WaterfishApiError(
+      "TOKEN_EXPIRED",
+      "水鱼未返回有效访问令牌，请点击「重新绑定」。"
+    );
+  }
+
+  const nextExpiresAt =
+    typeof tokens.expires_in === "number" &&
+    Number.isFinite(tokens.expires_in) &&
+    tokens.expires_in > 0
+      ? new Date(Date.now() + tokens.expires_in * 1000).toISOString()
+      : null;
+
+  const updatePayload: Record<string, string | null> = {
+    encrypted_access_token: encryptToken(tokens.access_token),
+    expires_at: nextExpiresAt,
+    updated_at: new Date().toISOString(),
+  };
+
+  if (tokens.refresh_token) {
+    updatePayload.encrypted_refresh_token = encryptToken(tokens.refresh_token);
+  }
+
+  const supabase = createAdminClient();
+  const { error: updateError } = await supabase
+    .from("provider_connections")
+    .update(updatePayload)
+    .eq("user_id", userId)
+    .eq("provider", "waterfish");
+
+  if (updateError) {
+    console.error("Failed to persist refreshed Waterfish token:", updateError);
+  }
+
+  return tokens.access_token;
+}
+
+function refreshAccessToken(
+  userId: string,
+  connection: StoredConnection
+): Promise<string> {
+  const existing = inFlightRefreshes.get(userId);
+  if (existing) return existing;
+
+  const task = performRefreshAccessToken(userId, connection).finally(() => {
+    inFlightRefreshes.delete(userId);
+  });
+  inFlightRefreshes.set(userId, task);
+  return task;
+}
+
+async function getValidAccessToken(
+  userId: string,
+  forceRefresh = false
+): Promise<{ accessToken: string; connection: StoredConnection }> {
+  const connection = await getStoredConnection(userId);
+
+  const isExpired =
+    Boolean(connection.expires_at) &&
+    new Date(connection.expires_at as string).getTime() <= Date.now() + 30_000;
+
+  if (forceRefresh || isExpired) {
+    const refreshed = await refreshAccessToken(userId, connection);
+    return { accessToken: refreshed, connection };
+  }
+
+  try {
+    return {
+      accessToken: decryptToken(connection.encrypted_access_token),
+      connection,
+    };
+  } catch {
+    throw new WaterfishApiError(
+      "PROVIDER_ERROR",
+      "水鱼授权凭据解密失败，请尝试重新绑定。"
     );
   }
 }
@@ -123,9 +291,22 @@ async function requestRecords<T>(
   }
 
   if (!response.ok) {
+    let detail = "";
+    try {
+      const body = (await response.json()) as {
+        message?: string;
+        msg?: string;
+      };
+      detail = body.message || body.msg || "";
+    } catch {
+      // Ignore non-JSON error responses.
+    }
+
     throw new WaterfishApiError(
       "PROVIDER_ERROR",
-      `水鱼查分器返回错误（HTTP ${response.status}）。`
+      detail
+        ? `水鱼查分器返回错误：${detail}`
+        : `水鱼查分器返回错误（HTTP ${response.status}）。`
     );
   }
 
@@ -139,13 +320,32 @@ async function requestRecords<T>(
   }
 }
 
+async function requestRecordsWithRefresh<T>(
+  userId: string,
+  endpoint: string,
+  initialToken: string
+): Promise<T> {
+  try {
+    return await requestRecords<T>(endpoint, initialToken);
+  } catch (error) {
+    if (error instanceof WaterfishApiError && error.code === "TOKEN_EXPIRED") {
+      const { accessToken: refreshedToken } = await getValidAccessToken(
+        userId,
+        true
+      );
+      return requestRecords<T>(endpoint, refreshedToken);
+    }
+    throw error;
+  }
+}
+
 /** 获取用户完整的 maimai DX 成绩 */
 export async function getMaimaiRecords(
   userId: string
 ): Promise<WaterfishMaimaiResponse> {
-  const accessToken = await getAccessToken(userId);
-
-  return requestRecords<WaterfishMaimaiResponse>(
+  const { accessToken } = await getValidAccessToken(userId);
+  return requestRecordsWithRefresh<WaterfishMaimaiResponse>(
+    userId,
     "maimaidxprober",
     accessToken
   );
@@ -155,31 +355,84 @@ export async function getMaimaiRecords(
 export async function getChunithmRecords(
   userId: string
 ): Promise<WaterfishChunithmResponse> {
-  const accessToken = await getAccessToken(userId);
-
-  return requestRecords<WaterfishChunithmResponse>(
+  const { accessToken } = await getValidAccessToken(userId);
+  return requestRecordsWithRefresh<WaterfishChunithmResponse>(
+    userId,
     "chunithmprober",
     accessToken
   );
 }
 
-/** 同时获取两个游戏的完整成绩 */
-export async function getAllWaterfishRecords(userId: string) {
-  const accessToken = await getAccessToken(userId);
+export interface AllWaterfishRecordsResult {
+  maimai: WaterfishMaimaiResponse | null;
+  chunithm: WaterfishChunithmResponse | null;
+  warnings: {
+    maimai?: string;
+    chunithm?: string;
+  };
+}
 
-  const [maimai, chunithm] = await Promise.all([
-    requestRecords<WaterfishMaimaiResponse>(
-      "maimaidxprober",
-      accessToken
-    ),
-    requestRecords<WaterfishChunithmResponse>(
-      "chunithmprober",
-      accessToken
-    ),
-  ]);
+/** 同时获取两个游戏的完整成绩（单个游戏无数据或未授权时不影响另一款游戏读取） */
+export async function getAllWaterfishRecords(
+  userId: string
+): Promise<AllWaterfishRecordsResult> {
+  let { accessToken } = await getValidAccessToken(userId);
+
+  const fetchBoth = async (token: string) =>
+    Promise.allSettled([
+      requestRecords<WaterfishMaimaiResponse>("maimaidxprober", token),
+      requestRecords<WaterfishChunithmResponse>("chunithmprober", token),
+    ]);
+
+  let [maimaiRes, chunithmRes] = await fetchBoth(accessToken);
+
+  const hitExpired =
+    (maimaiRes.status === "rejected" &&
+      maimaiRes.reason instanceof WaterfishApiError &&
+      maimaiRes.reason.code === "TOKEN_EXPIRED") ||
+    (chunithmRes.status === "rejected" &&
+      chunithmRes.reason instanceof WaterfishApiError &&
+      chunithmRes.reason.code === "TOKEN_EXPIRED");
+
+  if (hitExpired) {
+    const refreshed = await getValidAccessToken(userId, true);
+    accessToken = refreshed.accessToken;
+    [maimaiRes, chunithmRes] = await fetchBoth(accessToken);
+  }
+
+  const maimai = maimaiRes.status === "fulfilled" ? maimaiRes.value : null;
+  const chunithm =
+    chunithmRes.status === "fulfilled" ? chunithmRes.value : null;
+
+  // 两个游戏都失败时，直接抛出首个错误
+  if (!maimai && !chunithm) {
+    if (maimaiRes.status === "rejected") throw maimaiRes.reason;
+    if (chunithmRes.status === "rejected") throw chunithmRes.reason;
+    throw new WaterfishApiError(
+      "PROVIDER_ERROR",
+      "未能从水鱼查分器读取到任何成绩。"
+    );
+  }
+
+  const warnings: { maimai?: string; chunithm?: string } = {};
+
+  if (maimaiRes.status === "rejected") {
+    warnings.maimai =
+      maimaiRes.reason instanceof Error
+        ? maimaiRes.reason.message
+        : "暂时无法读取 maimai DX 成绩。";
+  }
+
+  if (chunithmRes.status === "rejected") {
+    warnings.chunithm =
+      chunithmRes.reason instanceof Error
+        ? chunithmRes.reason.message
+        : "暂时无法读取 CHUNITHM 成绩。";
+  }
 
   return {
     maimai,
     chunithm,
+    warnings,
   };
 }

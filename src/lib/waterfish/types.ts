@@ -1,4 +1,4 @@
-﻿/** 水鱼 maimai DX 单条成绩 */
+/** 水鱼 maimai DX 单条成绩 */
 export interface WaterfishMaimaiRecord {
   song_id: number;
   title: string;
@@ -44,10 +44,13 @@ export interface WaterfishChunithmResponse {
   username: string;
   nickname: string;
   rating: number;
-  records: {
-    best: WaterfishChunithmRecord[];
-    r10: WaterfishChunithmRecord[];
-  };
+  records?:
+    | WaterfishChunithmRecord[]
+    | {
+        best?: WaterfishChunithmRecord[] | null;
+        r10?: WaterfishChunithmRecord[] | null;
+      }
+    | null;
 }
 
 /** 游戏来源 */
@@ -59,6 +62,8 @@ export interface NormalizedWaterfishRecord {
   songTitle: string;
   difficulty: string;
   difficultyIndex: number;
+  level: string;
+  chartType?: string;
   score: number;
   rating: number;
   chartConstant: number;

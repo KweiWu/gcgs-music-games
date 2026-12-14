@@ -1,4 +1,4 @@
-﻿
+
 import Link from "next/link";
 import { connection } from "next/server";
 import { redirect } from "next/navigation";
@@ -7,11 +7,74 @@ import { createAdminClient } from "@/lib/supabase/admin";
 import EditProfile from "@/components/edit-profile";
 import AvatarUpload from "@/components/avatar-upload";
 import WaterfishRecordsPreview from "@/components/waterfish-records-preview";
+import LxnsRecordsPreview from "@/components/lxns-records-preview";
+import ProviderDisconnectButton from "@/components/provider-disconnect-button";
 
 export const instant = false;
 
-export default async function ProfilePage() {
+type ProfilePageProps = {
+  searchParams: Promise<{ waterfish?: string; lxns?: string }>;
+};
+
+const WATERFISH_STATUS_MESSAGES: Record<
+  string,
+  { tone: "success" | "error"; text: string }
+> = {
+  connected: {
+    tone: "success",
+    text: "水鱼查分器账号绑定成功！现在可以点击下方「读取我的成绩」同步查看成绩。",
+  },
+  denied: {
+    tone: "error",
+    text: "你取消了水鱼账号授权，绑定未完成。",
+  },
+  session_mismatch: {
+    tone: "error",
+    text: "登录会话已变化，请确认当前校园账号后重新点击「绑定水鱼账号」。",
+  },
+  missing_config: {
+    tone: "error",
+    text: "服务端尚未配置水鱼 OAuth 凭据（WATERFISH_CLIENT_ID / SECRET），请联系管理员检查环境变量。",
+  },
+  oauth_error: {
+    tone: "error",
+    text: "水鱼授权回调失败，请检查回调地址配置或稍后重试绑定。",
+  },
+};
+
+const LXNS_STATUS_MESSAGES: Record<
+  string,
+  { tone: "success" | "error"; text: string }
+> = {
+  connected: {
+    tone: "success",
+    text: "落雪查分器账号绑定成功！现在可以点击下方「读取我的成绩」同步查看成绩。",
+  },
+  denied: {
+    tone: "error",
+    text: "你取消了落雪账号授权，绑定未完成。",
+  },
+  session_mismatch: {
+    tone: "error",
+    text: "登录会话已变化，请确认当前校园账号后重新点击「绑定落雪账号」。",
+  },
+  missing_config: {
+    tone: "error",
+    text: "服务端尚未配置落雪 OAuth 凭据（LXNS_CLIENT_ID / SECRET），请联系管理员检查环境变量。",
+  },
+  oauth_error: {
+    tone: "error",
+    text: "落雪授权回调失败，请检查回调地址配置或稍后重试绑定。",
+  },
+};
+
+export default async function ProfilePage({ searchParams }: ProfilePageProps) {
   await connection();
+  const { waterfish: waterfishStatus, lxns: lxnsStatus } = await searchParams;
+  const waterfishNotice = waterfishStatus
+    ? WATERFISH_STATUS_MESSAGES[waterfishStatus]
+    : undefined;
+  const lxnsNotice = lxnsStatus ? LXNS_STATUS_MESSAGES[lxnsStatus] : undefined;
 
   const supabase = await createClient();
 
@@ -48,20 +111,24 @@ export default async function ProfilePage() {
         .getPublicUrl(`${user.id}/avatar.webp`).data.publicUrl
     : null;
 
-  // 查询当前用户的水鱼绑定状态
+  // 查询当前用户的第三方查分器绑定状态（水鱼 + 落雪）
   let waterfishConnected = false;
+  let lxnsConnected = false;
 
   try {
     const admin = createAdminClient();
 
-    const { data: providerConnection } = await admin
+    const { data: providerConnections } = await admin
       .from("provider_connections")
-      .select("id")
+      .select("provider")
       .eq("user_id", user.id)
-      .eq("provider", "waterfish")
-      .maybeSingle();
+      .in("provider", ["waterfish", "lxns"]);
 
-    waterfishConnected = Boolean(providerConnection);
+    const providers = new Set(
+      (providerConnections ?? []).map((row) => row.provider)
+    );
+    waterfishConnected = providers.has("waterfish");
+    lxnsConnected = providers.has("lxns");
   } catch {
     // 数据库表尚未部署或查询失败时，不影响个人资料页面。
   }
@@ -180,20 +247,87 @@ export default async function ProfilePage() {
                   </p>
                 </div>
 
-                <Link
-                  href="/api/auth/waterfish/connect"
-                  className="inline-flex rounded-full bg-[var(--md-primary)] px-5 py-2.5 text-sm font-bold text-[var(--md-on-primary)] transition hover:brightness-110"
-                >
-                  {waterfishConnected ? "重新绑定" : "绑定水鱼账号"}
-                </Link>
+                <div className="flex flex-wrap items-center gap-2">
+                  <Link
+                    href="/api/auth/waterfish/connect"
+                    className="inline-flex rounded-full bg-[var(--md-primary)] px-5 py-2.5 text-sm font-bold text-[var(--md-on-primary)] transition hover:brightness-110"
+                  >
+                    {waterfishConnected ? "重新绑定" : "绑定水鱼账号"}
+                  </Link>
+                  {waterfishConnected && (
+                    <ProviderDisconnectButton
+                      provider="waterfish"
+                      providerLabel="水鱼查分器"
+                    />
+                  )}
+                </div>
               </div>
 
               <p className="mt-3 text-xs text-[var(--md-on-surface-variant)]">
                 绑定后，网站将通过授权读取你的 maimai DX 和 CHUNITHM 成绩。
               </p>
+
+              {waterfishNotice && (
+                <div
+                  className={`mt-4 rounded-2xl px-4 py-3 text-sm font-medium ${
+                    waterfishNotice.tone === "success"
+                      ? "bg-[var(--md-primary-container)] text-[var(--md-on-primary-container)]"
+                      : "bg-[var(--md-error-container)] text-[var(--md-on-error-container)]"
+                  }`}
+                >
+                  {waterfishNotice.text}
+                </div>
+              )}
+
+              <div className="mt-5 border-t border-[var(--md-outline-variant)]/40 pt-5">
+                <div className="flex flex-wrap items-center justify-between gap-3">
+                  <div>
+                    <p className="font-bold text-[var(--md-on-surface)]">
+                      落雪查分器（LXNS）
+                    </p>
+                    <p className="mt-1 text-sm text-[var(--md-on-surface-variant)]">
+                      {lxnsConnected
+                        ? "账号已成功绑定"
+                        : "尚未绑定落雪账号"}
+                    </p>
+                  </div>
+
+                  <div className="flex flex-wrap items-center gap-2">
+                    <Link
+                      href="/api/auth/lxns/connect"
+                      className="inline-flex rounded-full bg-[var(--md-tertiary)] px-5 py-2.5 text-sm font-bold text-[var(--md-on-tertiary)] transition hover:brightness-110"
+                    >
+                      {lxnsConnected ? "重新绑定" : "绑定落雪账号"}
+                    </Link>
+                    {lxnsConnected && (
+                      <ProviderDisconnectButton
+                        provider="lxns"
+                        providerLabel="落雪查分器"
+                      />
+                    )}
+                  </div>
+                </div>
+
+                <p className="mt-3 text-xs text-[var(--md-on-surface-variant)]">
+                  绑定后，网站将通过落雪 OAuth 授权读取你的 maimai DX 和 CHUNITHM 成绩。
+                </p>
+
+                {lxnsNotice && (
+                  <div
+                    className={`mt-4 rounded-2xl px-4 py-3 text-sm font-medium ${
+                      lxnsNotice.tone === "success"
+                        ? "bg-[var(--md-tertiary-container)] text-[var(--md-on-tertiary-container)]"
+                        : "bg-[var(--md-error-container)] text-[var(--md-on-error-container)]"
+                    }`}
+                  >
+                    {lxnsNotice.text}
+                  </div>
+                )}
+              </div>
             </div>
 
             {waterfishConnected && <WaterfishRecordsPreview />}
+            {lxnsConnected && <LxnsRecordsPreview />}
 
             <div className="grid gap-4 sm:grid-cols-2">
               <div className="rounded-[20px] bg-[var(--md-surface-container-lowest)] p-4">

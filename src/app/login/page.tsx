@@ -2,14 +2,28 @@
 "use client";
 
 import Link from "next/link";
-import { useState } from "react";
+import { useEffect, useState } from "react";
 import { createClient } from "@/lib/supabase/client";
+
+const GEXZH_LOGIN_ERRORS: Record<string, string> = {
+  denied: "你取消了鸽小站授权登录。",
+  missing_config: "服务端尚未配置鸽小站 OAuth 凭据，请联系管理员。",
+  oauth_error: "鸽小站登录失败，请稍后重试。",
+};
 
 export default function LoginPage() {
   const [email, setEmail] = useState("");
   const [password, setPassword] = useState("");
   const [message, setMessage] = useState("");
   const [loading, setLoading] = useState(false);
+
+  useEffect(() => {
+    const params = new URLSearchParams(window.location.search);
+    const gexzhStatus = params.get("gexzh");
+    if (gexzhStatus && GEXZH_LOGIN_ERRORS[gexzhStatus]) {
+      setMessage(GEXZH_LOGIN_ERRORS[gexzhStatus]);
+    }
+  }, []);
 
   async function handleLogin(e: React.FormEvent<HTMLFormElement>) {
     e.preventDefault();
@@ -114,6 +128,26 @@ export default function LoginPage() {
               {loading ? "正在登录..." : "登录"}
             </button>
           </form>
+
+          <div className="my-6 flex items-center gap-3">
+            <div className="h-px flex-1 bg-[var(--md-outline-variant)]/50" />
+            <span className="text-xs font-semibold text-[var(--md-on-surface-variant)]">
+              或快捷登录
+            </span>
+            <div className="h-px flex-1 bg-[var(--md-outline-variant)]/50" />
+          </div>
+
+          <a
+            href="/api/auth/gexzh/connect?mode=login"
+            className="flex w-full items-center justify-center gap-2 rounded-full border border-[var(--md-outline-variant)] bg-[var(--md-surface-container-lowest)] py-3.5 text-sm font-bold text-[var(--md-on-surface)] transition hover:border-[var(--md-primary)] hover:bg-[var(--md-primary-container)]/35"
+          >
+            <span>🕊️</span>
+            <span>使用鸽小站登录（免学籍认证）</span>
+          </a>
+
+          <p className="mt-2.5 text-center text-xs text-[var(--md-on-surface-variant)]">
+            首次登录自动建号并免学籍认证；已有邮箱账号请先登录后在个人资料页绑定。
+          </p>
 
           <p className="mt-7 text-center text-sm text-[var(--md-on-surface-variant)]">
             还没有账号？

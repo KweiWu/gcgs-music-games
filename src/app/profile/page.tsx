@@ -13,7 +13,7 @@ import ProviderDisconnectButton from "@/components/provider-disconnect-button";
 export const instant = false;
 
 type ProfilePageProps = {
-  searchParams: Promise<{ waterfish?: string; lxns?: string }>;
+  searchParams: Promise<{ waterfish?: string; lxns?: string; gexzh?: string }>;
 };
 
 const WATERFISH_STATUS_MESSAGES: Record<
@@ -68,13 +68,54 @@ const LXNS_STATUS_MESSAGES: Record<
   },
 };
 
+const GEXZH_STATUS_MESSAGES: Record<
+  string,
+  { tone: "success" | "error"; text: string }
+> = {
+  welcome: {
+    tone: "success",
+    text: "已通过鸽小站登录并自动完成学籍认证！你可以在下方修改昵称或绑定查分器。",
+  },
+  connected: {
+    tone: "success",
+    text: "鸽小站账号绑定成功！已自动完成学籍认证，后续可直接使用鸽小站一键登录。",
+  },
+  denied: {
+    tone: "error",
+    text: "你取消了鸽小站账号授权，绑定未完成。",
+  },
+  session_mismatch: {
+    tone: "error",
+    text: "登录会话已变化，请确认当前校园账号后重新点击「绑定鸽小站账号」。",
+  },
+  already_bound: {
+    tone: "error",
+    text: "该鸽小站账号已绑定到其他校园账号，不能重复绑定。",
+  },
+  missing_config: {
+    tone: "error",
+    text: "服务端尚未配置鸽小站 OAuth 凭据（GEXZH_CLIENT_ID / SECRET），请联系管理员检查环境变量。",
+  },
+  oauth_error: {
+    tone: "error",
+    text: "鸽小站授权回调失败，请稍后重试。",
+  },
+};
+
 export default async function ProfilePage({ searchParams }: ProfilePageProps) {
   await connection();
-  const { waterfish: waterfishStatus, lxns: lxnsStatus } = await searchParams;
+  const {
+    waterfish: waterfishStatus,
+    lxns: lxnsStatus,
+    gexzh: gexzhStatus,
+  } = await searchParams;
   const waterfishNotice = waterfishStatus
     ? WATERFISH_STATUS_MESSAGES[waterfishStatus]
     : undefined;
   const lxnsNotice = lxnsStatus ? LXNS_STATUS_MESSAGES[lxnsStatus] : undefined;
+  const gexzhNotice = gexzhStatus
+    ? GEXZH_STATUS_MESSAGES[gexzhStatus]
+    : undefined;
 
   const supabase = await createClient();
 
@@ -111,9 +152,10 @@ export default async function ProfilePage({ searchParams }: ProfilePageProps) {
         .getPublicUrl(`${user.id}/avatar.webp`).data.publicUrl
     : null;
 
-  // 查询当前用户的第三方查分器绑定状态（水鱼 + 落雪）
+  // 查询当前用户的第三方绑定状态（水鱼 + 落雪 + 鸽小站）
   let waterfishConnected = false;
   let lxnsConnected = false;
+  let gexzhConnected = false;
 
   try {
     const admin = createAdminClient();
@@ -122,16 +164,21 @@ export default async function ProfilePage({ searchParams }: ProfilePageProps) {
       .from("provider_connections")
       .select("provider")
       .eq("user_id", user.id)
-      .in("provider", ["waterfish", "lxns"]);
+      .in("provider", ["waterfish", "lxns", "gexzh"]);
 
     const providers = new Set(
       (providerConnections ?? []).map((row) => row.provider)
     );
     waterfishConnected = providers.has("waterfish");
     lxnsConnected = providers.has("lxns");
+    gexzhConnected = providers.has("gexzh");
   } catch {
     // 数据库表尚未部署或查询失败时，不影响个人资料页面。
   }
+
+  const isGexzhSyntheticAccount = Boolean(
+    user.email?.toLowerCase().endsWith("@gexzh.campus.local")
+  );
 
   const verificationStatus = profile?.student_verification_status;
 
@@ -208,7 +255,9 @@ export default async function ProfilePage({ searchParams }: ProfilePageProps) {
                   邮箱
                 </p>
                 <p className="mt-1 truncate font-semibold text-[var(--md-on-surface)]">
-                  {user.email || "暂无邮箱"}
+                  {isGexzhSyntheticAccount
+                    ? "鸽小站快捷登录账号"
+                    : user.email || "暂无邮箱"}
                 </p>
               </div>
             </div>
@@ -219,7 +268,9 @@ export default async function ProfilePage({ searchParams }: ProfilePageProps) {
               </p>
 
               <p className="mt-1 font-bold text-[var(--md-on-secondary-container)]">
-                {verificationLabel}
+                {verificationStatus === "verified" && gexzhConnected
+                  ? "已通过认证（鸽小站免审）"
+                  : verificationLabel}
               </p>
 
               <Link
@@ -228,6 +279,52 @@ export default async function ProfilePage({ searchParams }: ProfilePageProps) {
               >
                 {verificationLinkLabel}
               </Link>
+            </div>
+
+            <div className="rounded-[24px] bg-[var(--md-surface-container-lowest)] p-5">
+              <p className="text-xs font-bold tracking-wider text-[var(--md-on-surface-variant)]">
+                鸽小站账号绑定
+              </p>
+
+              <div className="mt-2 flex flex-wrap items-center justify-between gap-3">
+                <div>
+                  <p className="font-bold text-[var(--md-on-surface)]">
+                    鸽小站（Gexzh）
+                  </p>
+                  <p className="mt-1 text-sm text-[var(--md-on-surface-variant)]">
+                    {gexzhConnected
+                      ? "已绑定鸽小站账号（免学籍认证，支持一键登录）"
+                      : "未绑定鸽小站账号，绑定后免学籍认证并支持快捷登录"}
+                  </p>
+                </div>
+
+                <div className="flex flex-wrap items-center gap-2">
+                  <a
+                    href="/api/auth/gexzh/connect?mode=bind"
+                    className="inline-flex rounded-full bg-[var(--md-secondary)] px-5 py-2.5 text-sm font-bold text-[var(--md-on-secondary)] transition hover:brightness-110"
+                  >
+                    {gexzhConnected ? "重新绑定" : "绑定鸽小站账号"}
+                  </a>
+                  {gexzhConnected && !isGexzhSyntheticAccount && (
+                    <ProviderDisconnectButton
+                      provider="gexzh"
+                      providerLabel="鸽小站账号"
+                    />
+                  )}
+                </div>
+              </div>
+
+              {gexzhNotice && (
+                <div
+                  className={`mt-4 rounded-2xl px-4 py-3 text-sm font-medium ${
+                    gexzhNotice.tone === "success"
+                      ? "bg-[var(--md-primary-container)] text-[var(--md-on-primary-container)]"
+                      : "bg-[var(--md-error-container)] text-[var(--md-on-error-container)]"
+                  }`}
+                >
+                  {gexzhNotice.text}
+                </div>
+              )}
             </div>
 
             <div className="rounded-[24px] bg-[var(--md-surface-container-lowest)] p-5">

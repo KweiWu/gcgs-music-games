@@ -2,7 +2,7 @@ import { NextRequest, NextResponse } from "next/server";
 import { createClient } from "@/lib/supabase/server";
 import { createAdminClient } from "@/lib/supabase/admin";
 
-const ALLOWED_PROVIDERS = new Set(["waterfish", "lxns"]);
+const ALLOWED_PROVIDERS = new Set(["waterfish", "lxns", "gexzh"]);
 
 export async function POST(request: NextRequest) {
   try {
@@ -34,7 +34,17 @@ export async function POST(request: NextRequest) {
 
     if (!ALLOWED_PROVIDERS.has(provider)) {
       return NextResponse.json(
-        { error: "不支持的查分器类型。" },
+        { error: "不支持的绑定类型。" },
+        { status: 400 }
+      );
+    }
+
+    if (
+      provider === "gexzh" &&
+      user.email?.toLowerCase().endsWith("@gexzh.campus.local")
+    ) {
+      return NextResponse.json(
+        { error: "当前账号通过鸽小站直接创建，无法解除鸽小站绑定。" },
         { status: 400 }
       );
     }

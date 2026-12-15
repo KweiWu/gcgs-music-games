@@ -4,7 +4,7 @@ import { useState } from "react";
 import { useRouter } from "next/navigation";
 
 type ProviderDisconnectButtonProps = {
-  provider: "waterfish" | "lxns";
+  provider: "waterfish" | "lxns" | "gexzh";
   providerLabel: string;
 };
 

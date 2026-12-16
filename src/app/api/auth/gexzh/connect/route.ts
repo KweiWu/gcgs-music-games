@@ -3,6 +3,7 @@ import { NextRequest, NextResponse, connection } from "next/server";
 import { createClient } from "@/lib/supabase/server";
 import { encryptToken } from "@/lib/crypto";
 import { fetchGexzhDiscovery, sanitizeReturnTo } from "@/lib/gexzh/oidc";
+import { buildPublicUrl, getPublicOrigin } from "@/lib/request-origin";
 
 const COOKIE_NAME = "gexzh_oauth_transaction";
 
@@ -11,7 +12,10 @@ type GexzhMode = "login" | "bind";
 function resolveRedirectUri(request: NextRequest): string {
   const configured = process.env.GEXZH_REDIRECT_URI?.trim();
   if (configured) return configured;
-  return new URL("/api/auth/gexzh/callback", request.nextUrl.origin).toString();
+  return new URL(
+    "/api/auth/gexzh/callback",
+    getPublicOrigin(request)
+  ).toString();
 }
 
 function resolveScopes(): string {
@@ -26,7 +30,7 @@ function redirectWithError(
 ) {
   const target =
     mode === "bind" ? `/profile?gexzh=${code}` : `/login?gexzh=${code}`;
-  return NextResponse.redirect(new URL(target, request.url));
+  return NextResponse.redirect(buildPublicUrl(request, target));
 }
 
 export async function GET(request: NextRequest) {
@@ -45,7 +49,7 @@ export async function GET(request: NextRequest) {
       } = await supabase.auth.getUser();
 
       if (!user) {
-        return NextResponse.redirect(new URL("/login", request.url));
+        return NextResponse.redirect(buildPublicUrl(request, "/login"));
       }
       userId = user.id;
     }

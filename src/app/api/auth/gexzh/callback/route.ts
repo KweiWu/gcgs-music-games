@@ -11,6 +11,7 @@ import {
   sanitizeReturnTo,
   verifyGexzhIdToken,
 } from "@/lib/gexzh/oidc";
+import { buildPublicUrl, getPublicOrigin } from "@/lib/request-origin";
 
 const COOKIE_NAME = "gexzh_oauth_transaction";
 
@@ -33,7 +34,10 @@ function resolveRedirectUri(
   if (transaction?.redirectUri) return transaction.redirectUri;
   const configured = process.env.GEXZH_REDIRECT_URI?.trim();
   if (configured) return configured;
-  return new URL("/api/auth/gexzh/callback", request.nextUrl.origin).toString();
+  return new URL(
+    "/api/auth/gexzh/callback",
+    getPublicOrigin(request)
+  ).toString();
 }
 
 function safeCompare(a: string, b: string): boolean {
@@ -50,7 +54,7 @@ function appendQueryParam(relativePath: string, key: string, value: string): str
 
 function buildClearedRedirect(request: NextRequest, relativeTarget: string) {
   const safePath = sanitizeReturnTo(relativeTarget, "/login");
-  const response = NextResponse.redirect(new URL(safePath, request.url));
+  const response = NextResponse.redirect(buildPublicUrl(request, safePath));
 
   response.cookies.set(COOKIE_NAME, "", {
     httpOnly: true,

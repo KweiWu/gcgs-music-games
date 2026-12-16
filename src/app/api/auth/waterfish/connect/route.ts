@@ -2,6 +2,7 @@ import { createHash, randomBytes } from "node:crypto";
 import { NextRequest, NextResponse, connection } from "next/server";
 import { createClient } from "@/lib/supabase/server";
 import { encryptToken } from "@/lib/crypto";
+import { buildPublicUrl, getPublicOrigin } from "@/lib/request-origin";
 
 const AUTH_ISSUER = "https://auth.diving-fish.com";
 const COOKIE_NAME = "waterfish_oauth_transaction";
@@ -17,7 +18,10 @@ const SCOPES = [
 function resolveRedirectUri(request: NextRequest): string {
   const configured = process.env.WATERFISH_REDIRECT_URI?.trim();
   if (configured) return configured;
-  return new URL("/api/auth/waterfish/callback", request.nextUrl.origin).toString();
+  return new URL(
+    "/api/auth/waterfish/callback",
+    getPublicOrigin(request)
+  ).toString();
 }
 
 export async function GET(request: NextRequest) {
@@ -30,7 +34,7 @@ export async function GET(request: NextRequest) {
     } = await supabase.auth.getUser();
 
     if (!user) {
-      return NextResponse.redirect(new URL("/login", request.url));
+      return NextResponse.redirect(buildPublicUrl(request, "/login"));
     }
 
     const clientId = process.env.WATERFISH_CLIENT_ID?.trim();
@@ -38,7 +42,7 @@ export async function GET(request: NextRequest) {
     if (!clientId) {
       console.error("Waterfish OAuth connect failed: WATERFISH_CLIENT_ID is missing.");
       return NextResponse.redirect(
-        new URL("/profile?waterfish=missing_config", request.url)
+        buildPublicUrl(request, "/profile?waterfish=missing_config")
       );
     }
 
@@ -109,7 +113,7 @@ export async function GET(request: NextRequest) {
   } catch (error) {
     console.error("Waterfish OAuth connect error:", error);
     return NextResponse.redirect(
-      new URL("/profile?waterfish=oauth_error", request.url)
+      buildPublicUrl(request, "/profile?waterfish=oauth_error")
     );
   }
 }

@@ -1,8 +1,9 @@
-import { createHash, randomBytes } from "node:crypto";
+import { randomBytes } from "node:crypto";
 import { NextRequest, NextResponse, connection } from "next/server";
 import { createClient } from "@/lib/supabase/server";
 import { encryptToken } from "@/lib/crypto";
 import { LXNS_BASE_URL } from "@/lib/lxns/client";
+import { buildPublicUrl, getPublicOrigin } from "@/lib/request-origin";
 
 const COOKIE_NAME = "lxns_oauth_transaction";
 
@@ -11,7 +12,7 @@ const SCOPES = ["read_user_profile", "read_player"].join(" ");
 function resolveRedirectUri(request: NextRequest): string {
   const configured = process.env.LXNS_REDIRECT_URI?.trim();
   if (configured) return configured;
-  return new URL("/api/auth/lxns/callback", request.nextUrl.origin).toString();
+  return new URL("/api/auth/lxns/callback", getPublicOrigin(request)).toString();
 }
 
 export async function GET(request: NextRequest) {
@@ -24,7 +25,7 @@ export async function GET(request: NextRequest) {
     } = await supabase.auth.getUser();
 
     if (!user) {
-      return NextResponse.redirect(new URL("/login", request.url));
+      return NextResponse.redirect(buildPublicUrl(request, "/login"));
     }
 
     const clientId = process.env.LXNS_CLIENT_ID?.trim();
@@ -32,21 +33,16 @@ export async function GET(request: NextRequest) {
     if (!clientId) {
       console.error("LXNS OAuth connect failed: LXNS_CLIENT_ID is missing.");
       return NextResponse.redirect(
-        new URL("/profile?lxns=missing_config", request.url)
+        buildPublicUrl(request, "/profile?lxns=missing_config")
       );
     }
 
     const redirectUri = resolveRedirectUri(request);
-    const verifier = randomBytes(48).toString("base64url");
-    const challenge = createHash("sha256")
-      .update(verifier)
-      .digest("base64url");
     const state = randomBytes(32).toString("base64url");
 
     const transaction = {
       userId: user.id,
       state,
-      verifier,
       redirectUri,
       createdAt: Date.now(),
     };
@@ -58,8 +54,6 @@ export async function GET(request: NextRequest) {
       redirect_uri: redirectUri,
       scope: SCOPES,
       state,
-      code_challenge: challenge,
-      code_challenge_method: "S256",
     }).toString();
 
     const response = NextResponse.redirect(authorizationUrl);
@@ -80,7 +74,7 @@ export async function GET(request: NextRequest) {
   } catch (error) {
     console.error("LXNS OAuth connect error:", error);
     return NextResponse.redirect(
-      new URL("/profile?lxns=oauth_error", request.url)
+      buildPublicUrl(request, "/profile?lxns=oauth_error")
     );
   }
 }

@@ -4,14 +4,19 @@ import { createClient } from "@/lib/supabase/server";
 import { createAdminClient } from "@/lib/supabase/admin";
 import { decryptToken, encryptToken } from "@/lib/crypto";
 import { LXNS_API_BASE, LXNS_TOKEN_ENDPOINT } from "@/lib/lxns/client";
-import type { LxnsApiEnvelope, LxnsUserProfile } from "@/lib/lxns/types";
+import { buildPublicUrl, getPublicOrigin } from "@/lib/request-origin";
+import type {
+  LxnsApiEnvelope,
+  LxnsChunithmPlayer,
+  LxnsMaimaiPlayer,
+  LxnsUserProfile,
+} from "@/lib/lxns/types";
 
 const COOKIE_NAME = "lxns_oauth_transaction";
 
 interface OAuthTransaction {
   userId: string;
   state: string;
-  verifier: string;
   redirectUri?: string;
   createdAt: number;
 }
@@ -29,12 +34,12 @@ function resolveRedirectUri(
   if (transaction?.redirectUri) return transaction.redirectUri;
   const configured = process.env.LXNS_REDIRECT_URI?.trim();
   if (configured) return configured;
-  return new URL("/api/auth/lxns/callback", request.nextUrl.origin).toString();
+  return new URL("/api/auth/lxns/callback", getPublicOrigin(request)).toString();
 }
 
 function redirectToProfile(request: NextRequest, result: string) {
   const response = NextResponse.redirect(
-    new URL(`/profile?lxns=${result}`, request.url)
+    buildPublicUrl(request, `/profile?lxns=${result}`)
   );
 
   response.cookies.set(COOKIE_NAME, "", {
@@ -55,6 +60,92 @@ function safeCompare(a: string, b: string): boolean {
   return left.length === right.length && timingSafeEqual(left, right);
 }
 
+function unwrapLxnsJson<T>(raw: LxnsApiEnvelope<T> | T): T | null {
+  if (raw && typeof raw === "object") {
+    const env = raw as LxnsApiEnvelope<T>;
+    if (env.success === false) {
+      return null;
+    }
+    if ("data" in env && env.data !== undefined) {
+      return env.data as T;
+    }
+  }
+  return raw as T;
+}
+
+async function resolveLxnsProviderUserId(accessToken: string): Promise<string> {
+  const headers = {
+    Authorization: `Bearer ${accessToken}`,
+    Accept: "application/json",
+  };
+
+  // 1. 优先读取落雪用户资料
+  try {
+    const profileRes = await fetch(`${LXNS_API_BASE}/user/profile`, {
+      headers,
+      cache: "no-store",
+      signal: AbortSignal.timeout(10_000),
+    });
+
+    if (profileRes.ok) {
+      const raw = (await profileRes.json()) as
+        | LxnsApiEnvelope<LxnsUserProfile>
+        | LxnsUserProfile;
+      const profile = unwrapLxnsJson(raw);
+      const id = profile?.id ?? profile?.qq ?? profile?.name;
+      if (id !== undefined && id !== null && String(id).trim()) {
+        return String(id).trim();
+      }
+    }
+  } catch {
+    // Fall back to player endpoints.
+  }
+
+  // 2. 回退读取 maimai DX 玩家好友码
+  try {
+    const maiRes = await fetch(`${LXNS_API_BASE}/user/maimai/player`, {
+      headers,
+      cache: "no-store",
+      signal: AbortSignal.timeout(10_000),
+    });
+
+    if (maiRes.ok) {
+      const raw = (await maiRes.json()) as
+        | LxnsApiEnvelope<LxnsMaimaiPlayer>
+        | LxnsMaimaiPlayer;
+      const player = unwrapLxnsJson(raw);
+      if (player?.friend_code) {
+        return `maimai:${player.friend_code}`;
+      }
+    }
+  } catch {
+    // Fall back to chunithm player endpoint.
+  }
+
+  // 3. 回退读取 CHUNITHM 玩家好友码
+  try {
+    const chuRes = await fetch(`${LXNS_API_BASE}/user/chunithm/player`, {
+      headers,
+      cache: "no-store",
+      signal: AbortSignal.timeout(10_000),
+    });
+
+    if (chuRes.ok) {
+      const raw = (await chuRes.json()) as
+        | LxnsApiEnvelope<LxnsChunithmPlayer>
+        | LxnsChunithmPlayer;
+      const player = unwrapLxnsJson(raw);
+      if (player?.friend_code) {
+        return `chunithm:${player.friend_code}`;
+      }
+    }
+  } catch {
+    // Ignore and throw below.
+  }
+
+  throw new Error("Unable to resolve LXNS user identity from API.");
+}
+
 export async function GET(request: NextRequest) {
   await connection();
   try {
@@ -70,7 +161,6 @@ export async function GET(request: NextRequest) {
     if (
       !transaction.userId ||
       !transaction.state ||
-      !transaction.verifier ||
       !transaction.createdAt ||
       !Number.isFinite(transaction.createdAt) ||
       Date.now() - transaction.createdAt > 10 * 60 * 1000 ||
@@ -116,20 +206,21 @@ export async function GET(request: NextRequest) {
 
     const redirectUri = resolveRedirectUri(request, transaction);
 
+    const tokenBody = new URLSearchParams({
+      client_id: clientId,
+      client_secret: clientSecret,
+      grant_type: "authorization_code",
+      code,
+      redirect_uri: redirectUri,
+    });
+
     const tokenResponse = await fetch(LXNS_TOKEN_ENDPOINT, {
       method: "POST",
       headers: {
-        "Content-Type": "application/json",
+        "Content-Type": "application/x-www-form-urlencoded",
         Accept: "application/json",
       },
-      body: JSON.stringify({
-        client_id: clientId,
-        client_secret: clientSecret,
-        grant_type: "authorization_code",
-        code,
-        redirect_uri: redirectUri,
-        code_verifier: transaction.verifier,
-      }),
+      body: tokenBody,
       cache: "no-store",
       signal: AbortSignal.timeout(12_000),
     });
@@ -154,59 +245,13 @@ export async function GET(request: NextRequest) {
         `LXNS token exchange rejected: ${rawTokenJson.message || "unknown error"}`
       );
     }
-    const tokens =
-      rawTokenJson &&
-      typeof rawTokenJson === "object" &&
-      "data" in rawTokenJson &&
-      rawTokenJson.data
-        ? rawTokenJson.data
-        : (rawTokenJson as TokenPayload);
 
+    const tokens = unwrapLxnsJson(rawTokenJson);
     if (!tokens?.access_token) {
       throw new Error("Invalid LXNS token response: missing access_token.");
     }
 
-    const profileResponse = await fetch(`${LXNS_API_BASE}/user/profile`, {
-      headers: {
-        Authorization: `Bearer ${tokens.access_token}`,
-        Accept: "application/json",
-      },
-      cache: "no-store",
-      signal: AbortSignal.timeout(12_000),
-    });
-
-    if (!profileResponse.ok) {
-      throw new Error(
-        `Unable to retrieve LXNS user profile (HTTP ${profileResponse.status}).`
-      );
-    }
-
-    const rawProfile = (await profileResponse.json()) as
-      | LxnsApiEnvelope<LxnsUserProfile>
-      | LxnsUserProfile;
-    if (
-      rawProfile &&
-      typeof rawProfile === "object" &&
-      "success" in rawProfile &&
-      rawProfile.success === false
-    ) {
-      throw new Error(
-        `LXNS profile request rejected: ${rawProfile.message || "unknown error"}`
-      );
-    }
-    const profile =
-      rawProfile &&
-      typeof rawProfile === "object" &&
-      "data" in rawProfile &&
-      rawProfile.data
-        ? rawProfile.data
-        : (rawProfile as LxnsUserProfile);
-
-    const resolvedId = profile?.id ?? profile?.name ?? profile?.qq;
-    if (resolvedId === undefined || resolvedId === null || !String(resolvedId).trim()) {
-      throw new Error("LXNS user ID is missing from profile response.");
-    }
-    const providerUserId = String(resolvedId).trim();
+    const providerUserId = await resolveLxnsProviderUserId(tokens.access_token);
 
     const expiresAt =
       typeof tokens.expires_in === "number" &&

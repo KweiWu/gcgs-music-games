@@ -130,10 +130,10 @@ async function performRefreshAccessToken(
     tokenRes = await fetch(LXNS_TOKEN_ENDPOINT, {
       method: "POST",
       headers: {
-        "Content-Type": "application/json",
+        "Content-Type": "application/x-www-form-urlencoded",
         Accept: "application/json",
       },
-      body: JSON.stringify({
+      body: new URLSearchParams({
         client_id: clientId,
         client_secret: clientSecret,
         grant_type: "refresh_token",

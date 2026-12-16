@@ -3,6 +3,7 @@ import { NextRequest, NextResponse, connection } from "next/server";
 import { createClient } from "@/lib/supabase/server";
 import { createAdminClient } from "@/lib/supabase/admin";
 import { decryptToken, encryptToken } from "@/lib/crypto";
+import { buildPublicUrl, getPublicOrigin } from "@/lib/request-origin";
 
 const AUTH_ISSUER = "https://auth.diving-fish.com";
 const COOKIE_NAME = "waterfish_oauth_transaction";
@@ -24,6 +25,8 @@ interface TokenResponse {
 interface UserInfoResponse {
   sub?: string;
   preferred_username?: string;
+  username?: string;
+  id?: string | number;
 }
 
 function resolveRedirectUri(
@@ -33,12 +36,15 @@ function resolveRedirectUri(
   if (transaction?.redirectUri) return transaction.redirectUri;
   const configured = process.env.WATERFISH_REDIRECT_URI?.trim();
   if (configured) return configured;
-  return new URL("/api/auth/waterfish/callback", request.nextUrl.origin).toString();
+  return new URL(
+    "/api/auth/waterfish/callback",
+    getPublicOrigin(request)
+  ).toString();
 }
 
 function redirectToProfile(request: NextRequest, result: string) {
   const response = NextResponse.redirect(
-    new URL(`/profile?waterfish=${result}`, request.url)
+    buildPublicUrl(request, `/profile?waterfish=${result}`)
   );
 
   response.cookies.set(COOKIE_NAME, "", {
@@ -214,7 +220,11 @@ export async function GET(request: NextRequest) {
     }
 
     const userInfo = (await userinfoResponse.json()) as UserInfoResponse;
-    const providerUserId = userInfo.sub || userInfo.preferred_username;
+    const providerUserId =
+      userInfo.sub ||
+      userInfo.preferred_username ||
+      userInfo.username ||
+      (userInfo.id !== undefined ? String(userInfo.id) : undefined);
 
     if (!providerUserId) {
       throw new Error("Waterfish user ID is missing.");

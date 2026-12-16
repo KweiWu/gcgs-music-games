@@ -80,17 +80,35 @@ function buildExternalChartId(params: {
   return `${params.game}:title:${params.songTitle.toLowerCase()}:lv:${params.difficultyIndex}`;
 }
 
+function isMissingSchemaObjectError(error: {
+  code?: string;
+  message?: string;
+} | null): boolean {
+  if (!error) return false;
+  const code = error.code || "";
+  const msg = (error.message || "").toLowerCase();
+  return (
+    code === "PGRST205" ||
+    code === "PGRST204" ||
+    code === "42P01" ||
+    code === "42703" ||
+    msg.includes("could not find the table") ||
+    msg.includes("could not find the 'chart_id' column") ||
+    msg.includes("does not exist")
+  );
+}
+
 async function resolveOrCreateChartId(params: {
   provider: ProviderName;
   game: DbGame;
   songTitle: string;
   difficulty: string;
   externalChartId: string;
-}): Promise<string> {
+}): Promise<string | null> {
   const admin = createAdminClient();
 
   // 1. 先按外部谱面映射表查找
-  const { data: extMatch } = await admin
+  const { data: extMatch, error: extError } = await admin
     .from("chart_external_ids")
     .select("chart_id")
     .eq("provider", params.provider)
@@ -98,16 +116,24 @@ async function resolveOrCreateChartId(params: {
     .eq("external_chart_id", params.externalChartId)
     .maybeSingle();
 
+  if (isMissingSchemaObjectError(extError)) {
+    return null;
+  }
+
   if (extMatch?.chart_id) {
     return extMatch.chart_id as string;
   }
 
   // 2. 再按正式/手动曲目名称 + 难度精确查找
-  const { data: candidates } = await admin
+  const { data: candidates, error: chartsError } = await admin
     .from("charts")
     .select("id, song_title, difficulty, identity_type")
     .eq("game", params.game)
     .in("identity_type", ["official", "manual"]);
+
+  if (isMissingSchemaObjectError(chartsError)) {
+    return null;
+  }
 
   const normalizedTitle = params.songTitle.trim().toLowerCase();
   const normalizedDifficulty = params.difficulty.trim().toUpperCase();
@@ -132,6 +158,10 @@ async function resolveOrCreateChartId(params: {
       })
       .select("id")
       .single();
+
+    if (isMissingSchemaObjectError(createChartError)) {
+      return null;
+    }
 
     if (createChartError || !createdChart?.id) {
       throw new Error(
@@ -463,31 +493,47 @@ export async function POST(request: NextRequest) {
     const today = nowIso.slice(0, 10);
     const providerLabel = provider === "waterfish" ? "水鱼查分器" : "落雪查分器";
 
-    const { data: inserted, error: insertError } = await admin
+    const baseInsertPayload: Record<string, unknown> = {
+      user_id: user.id,
+      game: dbGame,
+      song_title: verified.songTitle,
+      difficulty: verified.difficulty,
+      score: verified.score,
+      rating: verified.playerRating,
+      achieved_on: today,
+      evidence_path: null,
+      submitter_note: `通过${providerLabel} OAuth 同步上传`,
+      status: "approved",
+      reviewer_id: user.id,
+      reviewer_note: `服务端通过${providerLabel} OAuth 实时核验自动通过`,
+      reviewed_at: nowIso,
+    };
+
+    const insertPayload = chartId
+      ? { ...baseInsertPayload, chart_id: chartId }
+      : baseInsertPayload;
+
+    let { data: inserted, error: insertError } = await admin
       .from("score_submissions")
-      .insert({
-        user_id: user.id,
-        chart_id: chartId,
-        game: dbGame,
-        song_title: verified.songTitle,
-        difficulty: verified.difficulty,
-        score: verified.score,
-        rating: verified.playerRating,
-        achieved_on: today,
-        evidence_path: null,
-        submitter_note: `通过${providerLabel} OAuth 同步上传`,
-        status: "approved",
-        reviewer_id: user.id,
-        reviewer_note: `服务端通过${providerLabel} OAuth 实时核验自动通过`,
-        reviewed_at: nowIso,
-      })
+      .insert(insertPayload)
       .select("id")
       .single();
 
-    if (insertError) {
+    // 若数据库尚未添加 chart_id 列，自动降级为不含 chart_id 的插入
+    if (insertError && chartId && isMissingSchemaObjectError(insertError)) {
+      const retry = await admin
+        .from("score_submissions")
+        .insert(baseInsertPayload)
+        .select("id")
+        .single();
+      inserted = retry.data;
+      insertError = retry.error;
+    }
+
+    if (insertError || !inserted?.id) {
       console.error("Failed to insert provider score submission:", insertError);
       return NextResponse.json(
-        { error: `成绩上传失败：${insertError.message}` },
+        { error: `成绩上传失败：${insertError?.message || "unknown error"}` },
         { status: 500 }
       );
     }

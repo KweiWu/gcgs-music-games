@@ -53,6 +53,74 @@ export default function WaterfishRecordsPreview() {
   const [visibleCount, setVisibleCount] = useState(PAGE_SIZE);
   const [loading, setLoading] = useState(false);
   const [error, setError] = useState("");
+  const [uploadingKey, setUploadingKey] = useState<string | null>(null);
+  const [uploadedKeys, setUploadedKeys] = useState<Record<string, boolean>>({});
+  const [uploadNotice, setUploadNotice] = useState<{
+    tone: "success" | "error";
+    text: string;
+  } | null>(null);
+
+  function getRecordKey(record: WaterfishRecord): string {
+    return `${record.game}-${record.chartId ?? record.songId ?? record.songTitle}-${record.difficultyIndex}-${record.chartType ?? ""}`;
+  }
+
+  async function uploadRecord(record?: WaterfishRecord) {
+    const key = record ? getRecordKey(record) : `best-${activeGame}`;
+    setUploadingKey(key);
+    setUploadNotice(null);
+
+    try {
+      const payload = record
+        ? {
+            provider: "waterfish",
+            game: record.game,
+            songId: record.songId,
+            chartId: record.chartId,
+            songTitle: record.songTitle,
+            difficultyIndex: record.difficultyIndex,
+            chartType: record.chartType,
+          }
+        : {
+            provider: "waterfish",
+            game: activeGame,
+            useBest: true,
+          };
+
+      const response = await fetch("/api/scores/sync-from-provider", {
+        method: "POST",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify(payload),
+      });
+
+      const contentType = response.headers.get("content-type") || "";
+      const result = contentType.includes("application/json")
+        ? ((await response.json()) as {
+            success?: boolean;
+            message?: string;
+            error?: string;
+          })
+        : null;
+
+      if (!response.ok || !result?.success) {
+        throw new Error(
+          result?.error || `上传成绩失败（HTTP ${response.status}）。`
+        );
+      }
+
+      setUploadedKeys((prev) => ({ ...prev, [key]: true }));
+      setUploadNotice({
+        tone: "success",
+        text: result.message || "成绩已成功上传到全校排行榜！",
+      });
+    } catch (err) {
+      setUploadNotice({
+        tone: "error",
+        text: err instanceof Error ? err.message : "上传失败，请稍后重试。",
+      });
+    } finally {
+      setUploadingKey(null);
+    }
+  }
 
   async function loadRecords() {
     setLoading(true);
@@ -150,8 +218,20 @@ export default function WaterfishRecordsPreview() {
       </div>
 
       <p className="mt-2 text-sm text-[var(--md-on-surface-variant)]">
-        从已绑定的水鱼账号读取成绩（按单曲 Rating 降序展示），仅供查看，不会自动提交到排行榜。
+        从已绑定的水鱼账号读取成绩（按单曲 Rating 降序展示）。点击「上传到排行榜」可由服务端核验后直接同步上榜，无需截图审核。
       </p>
+
+      {uploadNotice && (
+        <div
+          className={`mt-4 rounded-2xl p-4 text-sm font-medium ${
+            uploadNotice.tone === "success"
+              ? "bg-[var(--md-primary-container)] text-[var(--md-on-primary-container)]"
+              : "bg-[var(--md-error-container)] text-[var(--md-on-error-container)]"
+          }`}
+        >
+          {uploadNotice.text}
+        </div>
+      )}
 
       {error && (
         <div className="mt-4 rounded-2xl bg-[var(--md-error-container)] p-4 text-sm text-[var(--md-on-error-container)]">
@@ -234,11 +314,25 @@ export default function WaterfishRecordsPreview() {
           )}
 
           <div className="mt-5 flex flex-wrap items-center justify-between gap-3">
-            <h3 className="font-bold text-[var(--md-on-surface)]">
-              {activeGame === "maimai"
-                ? "maimai DX 成绩"
-                : "CHUNITHM 成绩"}
-            </h3>
+            <div className="flex flex-wrap items-center gap-3">
+              <h3 className="font-bold text-[var(--md-on-surface)]">
+                {activeGame === "maimai"
+                  ? "maimai DX 成绩"
+                  : "CHUNITHM 成绩"}
+              </h3>
+              {currentCount > 0 && (
+                <button
+                  type="button"
+                  onClick={() => uploadRecord()}
+                  disabled={uploadingKey !== null}
+                  className="rounded-full bg-[var(--md-primary-container)] px-3.5 py-1.5 text-xs font-bold text-[var(--md-on-primary-container)] transition hover:brightness-95 disabled:cursor-not-allowed disabled:opacity-60"
+                >
+                  {uploadingKey === `best-${activeGame}`
+                    ? "上传中..."
+                    : "一键上传最佳成绩"}
+                </button>
+              )}
+            </div>
 
             <div className="flex items-center gap-3">
               <input
@@ -283,15 +377,29 @@ export default function WaterfishRecordsPreview() {
                         </p>
                       </div>
 
-                      <div className="text-right">
-                        <p className="text-lg font-black text-[var(--md-primary)]">
-                          {record.game === "chunithm"
-                            ? record.rating.toFixed(2)
-                            : record.rating}
-                        </p>
-                        <p className="text-xs text-[var(--md-on-surface-variant)]">
-                          Rating
-                        </p>
+                      <div className="flex items-center gap-3">
+                        <button
+                          type="button"
+                          onClick={() => uploadRecord(record)}
+                          disabled={uploadingKey !== null}
+                          className="rounded-full border border-[var(--md-primary)]/40 bg-[var(--md-primary-container)]/40 px-3 py-1.5 text-xs font-bold text-[var(--md-primary)] transition hover:bg-[var(--md-primary)] hover:text-[var(--md-on-primary)] disabled:cursor-not-allowed disabled:opacity-60"
+                        >
+                          {uploadingKey === getRecordKey(record)
+                            ? "上传中..."
+                            : uploadedKeys[getRecordKey(record)]
+                              ? "已上传 ✓"
+                              : "上传到排行榜"}
+                        </button>
+                        <div className="text-right">
+                          <p className="text-lg font-black text-[var(--md-primary)]">
+                            {record.game === "chunithm"
+                              ? record.rating.toFixed(2)
+                              : record.rating}
+                          </p>
+                          <p className="text-xs text-[var(--md-on-surface-variant)]">
+                            Rating
+                          </p>
+                        </div>
                       </div>
                     </div>
 

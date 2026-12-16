@@ -3,7 +3,9 @@ import Link from "next/link";
 import { connection } from "next/server";
 import { redirect } from "next/navigation";
 import { createClient } from "@/lib/supabase/server";
+import { createAdminClient } from "@/lib/supabase/admin";
 import ScoreSubmissionForm from "@/components/score-submission-form";
+import ProviderScoreQuickSync from "@/components/provider-score-quick-sync";
 
 export const instant = false;
 
@@ -18,6 +20,24 @@ export default async function SubmitPage() {
 
   if (!user) {
     redirect("/login");
+  }
+
+  let waterfishConnected = false;
+  let lxnsConnected = false;
+
+  try {
+    const admin = createAdminClient();
+    const { data: connections } = await admin
+      .from("provider_connections")
+      .select("provider")
+      .eq("user_id", user.id)
+      .in("provider", ["waterfish", "lxns"]);
+
+    const providers = new Set((connections ?? []).map((row) => row.provider));
+    waterfishConnected = providers.has("waterfish");
+    lxnsConnected = providers.has("lxns");
+  } catch {
+    // Ignore lookup failure so manual submission still works.
   }
 
   return (
@@ -41,8 +61,21 @@ export default async function SubmitPage() {
             </h1>
 
             <p className="mt-2.5 text-sm leading-6 text-[var(--md-on-surface-variant)]">
-              上传你的游戏成绩截图，填写成绩资料。审核通过后即可进入全校排行榜。
+              可直接从已绑定的水鱼或落雪查分器一键同步上榜，也可以上传成绩截图等待人工审核。
             </p>
+          </div>
+
+          <ProviderScoreQuickSync
+            waterfishConnected={waterfishConnected}
+            lxnsConnected={lxnsConnected}
+          />
+
+          <div className="mb-6 flex items-center gap-3">
+            <div className="h-px flex-1 bg-[var(--md-outline-variant)]/50" />
+            <span className="text-xs font-semibold text-[var(--md-on-surface-variant)]">
+              或手动上传截图
+            </span>
+            <div className="h-px flex-1 bg-[var(--md-outline-variant)]/50" />
           </div>
 
           <ScoreSubmissionForm />

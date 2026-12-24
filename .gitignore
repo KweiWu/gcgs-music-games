@@ -19,6 +19,13 @@
 
 # production
 /build
+/dist
+
+# temporary backups & local build scripts
+*.bak
+*.bak-*
+*.before-*
+/scripts/
 
 # misc
 .DS_Store

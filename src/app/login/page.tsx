@@ -1,29 +1,45 @@
-
 "use client";
 
 import Link from "next/link";
-import { useEffect, useState } from "react";
+import { useRouter } from "next/navigation";
+import { useState, useSyncExternalStore } from "react";
 import { createClient } from "@/lib/supabase/client";
 
 const GEXZH_LOGIN_ERRORS: Record<string, string> = {
   denied: "你取消了鸽小站授权登录。",
-  missing_config: "服务端尚未配置鸽小站 OAuth 凭据，请联系管理员。",
+  missing_config:
+    "鸽小站登录应用正在审核接入中，暂未开放，请先使用邮箱登录或注册。",
   oauth_error: "鸽小站登录失败，请稍后重试。",
 };
 
+function subscribeNoop() {
+  return () => {};
+}
+
+function getGexzhQueryError(): string {
+  if (typeof window === "undefined") return "";
+  const status = new URLSearchParams(window.location.search).get("gexzh");
+  return (status && GEXZH_LOGIN_ERRORS[status]) || "";
+}
+
+function getServerGexzhQueryError(): string {
+  return "";
+}
+
 export default function LoginPage() {
+  const router = useRouter();
   const [email, setEmail] = useState("");
   const [password, setPassword] = useState("");
   const [message, setMessage] = useState("");
   const [loading, setLoading] = useState(false);
 
-  useEffect(() => {
-    const params = new URLSearchParams(window.location.search);
-    const gexzhStatus = params.get("gexzh");
-    if (gexzhStatus && GEXZH_LOGIN_ERRORS[gexzhStatus]) {
-      setMessage(GEXZH_LOGIN_ERRORS[gexzhStatus]);
-    }
-  }, []);
+  const queryError = useSyncExternalStore(
+    subscribeNoop,
+    getGexzhQueryError,
+    getServerGexzhQueryError
+  );
+
+  const displayedMessage = message || queryError;
 
   async function handleLogin(e: React.FormEvent<HTMLFormElement>) {
     e.preventDefault();
@@ -40,15 +56,15 @@ export default function LoginPage() {
       });
 
       if (error) {
-  console.error("Supabase login error:", error);
+        console.error("Supabase login error:", error);
+        setMessage(
+          `登录失败：${error.message}（${error.code || error.status || "未知错误"}）`
+        );
+        return;
+      }
 
-  setMessage(
-    `登录失败：${error.message}（${error.code || error.status || "未知错误"}）`
-  );
-  return;
-}
-
-      window.location.href = "/";
+      router.push("/");
+      router.refresh();
     } catch {
       setMessage("无法连接服务器，请稍后重试。");
     } finally {
@@ -114,9 +130,9 @@ export default function LoginPage() {
               />
             </div>
 
-            {message && (
+            {displayedMessage && (
               <p className="rounded-2xl bg-[var(--md-error-container)] p-4 text-sm font-medium text-[var(--md-on-error-container)]">
-                {message}
+                {displayedMessage}
               </p>
             )}
 
@@ -146,7 +162,7 @@ export default function LoginPage() {
           </a>
 
           <p className="mt-2.5 text-center text-xs text-[var(--md-on-surface-variant)]">
-            首次登录自动建号并免学籍认证；已有邮箱账号请先登录后在个人资料页绑定。
+            鸽小站登录审核通过后即开放免审登录；当前可先使用邮箱注册并通过简化学籍认证。
           </p>
 
           <p className="mt-7 text-center text-sm text-[var(--md-on-surface-variant)]">

@@ -484,6 +484,7 @@ export default function ArcadeStage({
   subtitle,
   settings = DEFAULT_ARCADE_SETTINGS,
 }: ArcadeStageProps = {}) {
+  "use no memo";
   const [chartData] = useState(() => buildChartData(chart));
   const {
     chart: ACTIVE_CHART,
@@ -633,7 +634,9 @@ export default function ArcadeStage({
     setIsPseudoFullscreen(true);
   }, [isPseudoFullscreen]);
 
-  statusRef.current = status;
+  useEffect(() => {
+    statusRef.current = status;
+  }, [status]);
 
   // Check whether a zone currently has any active input source.
   const isZonePressed = useCallback((zone: ZoneId) => {
@@ -903,8 +906,11 @@ export default function ArcadeStage({
         }
 
         if (chartTime >= note.time) {
-          slide.reachedEnd = true;
-          slide.reachedAt = chartTime;
+          activeSlidesRef.current.set(noteId, {
+            ...slide,
+            reachedEnd: true,
+            reachedAt: chartTime,
+          });
         }
       }
 
@@ -1146,7 +1152,7 @@ export default function ArcadeStage({
 
     clearPressedSources();
     clock.reset();
-  }, [effectiveOffset, clearPressedSources, clock]);
+  }, [PLAYABLE_NOTES, effectiveOffset, clearPressedSources, clock]);
 
   // Start the actual audio clock.
   const beginPlayback = useCallback(async () => {
@@ -1612,18 +1618,29 @@ export default function ArcadeStage({
         slide.maxProgress,
         19
       );
-      if (nextProgress > slide.maxProgress) {
-        slide.maxProgress = nextProgress;
+      const updatedMaxProgress =
+        nextProgress > slide.maxProgress ? nextProgress : slide.maxProgress;
+      if (updatedMaxProgress !== slide.maxProgress) {
+        activeSlidesRef.current.set(noteId, {
+          ...slide,
+          maxProgress: updatedMaxProgress,
+        });
       }
 
       const slideEnd = note.time + note.duration;
       const endOffset = chartTime - slideEnd;
       const hitEndZone = isPointNearZone(point, slide.endZone, 19);
 
-      if (slide.maxProgress >= 0.82 || (hitEndZone && (slide.maxProgress >= 0.35 || chartTime >= note.time))) {
-        slide.reachedEnd = true;
-        slide.reachedAt = chartTime;
-        slide.maxProgress = 1;
+      if (
+        updatedMaxProgress >= 0.82 ||
+        (hitEndZone && (updatedMaxProgress >= 0.35 || chartTime >= note.time))
+      ) {
+        activeSlidesRef.current.set(noteId, {
+          ...slide,
+          reachedEnd: true,
+          reachedAt: chartTime,
+          maxProgress: 1,
+        });
 
         if (
           endOffset >= -SLIDE_END_EARLY_WINDOW &&

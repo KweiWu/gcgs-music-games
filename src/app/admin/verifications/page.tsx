@@ -1,9 +1,10 @@
-
 import Link from "next/link";
 import { connection } from "next/server";
 import { redirect } from "next/navigation";
 import StudentVerificationReviewActions from "@/components/student-verification-review-actions";
+import AdminVerificationDetail from "@/components/admin-verification-detail";
 import { createClient } from "@/lib/supabase/server";
+import { formatAcademicProgram } from "@/lib/programs";
 
 export const instant = false;
 
@@ -18,21 +19,24 @@ type VerificationRequest = {
 type StudentProfile = {
   user_id: string;
   display_name: string;
+  academic_program: string | null;
+  class_name: string | null;
 };
 
-function getApplicantField(
-  note: string | null,
-  fieldName: string
-) {
-  if (!note) return "未填写";
+function getApplicantField(note: string | null, fieldNames: string[]) {
+  if (!note) return "";
 
-  const line = note
-    .split("\n")
-    .find((item) => item.trim().startsWith(`${fieldName}：`));
+  const lines = note.split("\n").map((item) => item.trim());
+  for (const fieldName of fieldNames) {
+    const prefix = `${fieldName}：`;
+    const matched = lines.find((line) => line.startsWith(prefix));
+    if (matched) {
+      const val = matched.substring(prefix.length).trim();
+      if (val) return val;
+    }
+  }
 
-  if (!line) return "未填写";
-
-  return line.substring(`${fieldName}：`.length).trim() || "未填写";
+  return "";
 }
 
 export default async function AdminVerificationsPage() {
@@ -48,21 +52,13 @@ export default async function AdminVerificationsPage() {
     redirect("/login");
   }
 
-  // 检查当前用户是否为管理员
-  const {
-    data: isAdmin,
-    error: adminError,
-  } = await supabase.rpc("is_admin");
+  const { data: isAdmin, error: adminError } = await supabase.rpc("is_admin");
 
   if (adminError || !isAdmin) {
     redirect("/");
   }
 
-  // 获取待审核的学籍认证申请
-  const {
-    data: requestData,
-    error: requestError,
-  } = await supabase
+  const { data: requestData, error: requestError } = await supabase
     .from("student_verification_requests")
     .select(`
       id,
@@ -76,29 +72,21 @@ export default async function AdminVerificationsPage() {
 
   const requests = (requestData ?? []) as VerificationRequest[];
 
-  // 获取申请人的个人资料
-  const userIds = [
-    ...new Set(requests.map((request) => request.user_id)),
-  ];
+  const userIds = [...new Set(requests.map((request) => request.user_id))];
 
   let profiles: StudentProfile[] = [];
 
   if (userIds.length > 0) {
-    const {
-      data: profileData,
-    } = await supabase
+    const { data: profileData } = await supabase
       .from("profiles")
-      .select("user_id, display_name")
+      .select("user_id, display_name, academic_program, class_name")
       .in("user_id", userIds);
 
     profiles = (profileData ?? []) as StudentProfile[];
   }
 
   const profileMap = new Map(
-    profiles.map((profile) => [
-      profile.user_id,
-      profile.display_name,
-    ])
+    profiles.map((profile) => [profile.user_id, profile])
   );
 
   return (
@@ -112,12 +100,20 @@ export default async function AdminVerificationsPage() {
             ♪ CAMPUS ARCADE
           </Link>
 
-          <Link
-            href="/"
-            className="rounded-full bg-[var(--md-surface-container-high)] px-4 py-2 text-sm font-semibold text-[var(--md-on-surface-variant)] transition hover:bg-[var(--md-secondary-container)]"
-          >
-            返回首页
-          </Link>
+          <div className="flex items-center gap-2">
+            <Link
+              href="/admin/submissions"
+              className="rounded-full bg-[var(--md-secondary-container)] px-4 py-2 text-sm font-semibold text-[var(--md-on-secondary-container)] transition hover:brightness-95"
+            >
+              成绩审核
+            </Link>
+            <Link
+              href="/"
+              className="rounded-full bg-[var(--md-surface-container-high)] px-4 py-2 text-sm font-semibold text-[var(--md-on-surface-variant)] transition hover:bg-[var(--md-secondary-container)]"
+            >
+              返回首页
+            </Link>
+          </div>
         </div>
       </header>
 
@@ -132,7 +128,7 @@ export default async function AdminVerificationsPage() {
           </h1>
 
           <p className="mt-2.5 text-sm text-[var(--md-on-surface-variant)]">
-            查看学生提交的学籍认证资料，并进行人工审核。
+            为保护学生隐私，姓名与学号默认隐藏，请仅在核验存疑时按需展开核对。
           </p>
         </div>
 
@@ -148,114 +144,86 @@ export default async function AdminVerificationsPage() {
               </p>
             </div>
 
-            <div className="rounded-xl bg-[#E8F7F9] px-4 py-3 text-sm font-medium text-[#478A98]">
-              人工审核
+            <div className="rounded-full bg-[var(--md-primary-container)] px-4 py-2 text-xs font-bold text-[var(--md-on-primary-container)]">
+              隐私受控审核
             </div>
           </div>
         </div>
 
         {requestError ? (
-          <div className="rounded-2xl border border-red-200 bg-red-50 p-5 text-sm text-red-700">
+          <div className="rounded-2xl bg-[var(--md-error-container)] p-5 text-sm text-[var(--md-on-error-container)]">
             读取申请失败：{requestError.message}
           </div>
         ) : requests.length === 0 ? (
-          <div className="rounded-2xl border border-[#DCEFF2] bg-white px-6 py-16 text-center">
-            <div className="text-lg font-semibold">
+          <div className="rounded-[28px] bg-[var(--md-surface-container-low)] px-6 py-16 text-center">
+            <div className="text-lg font-bold text-[var(--md-on-surface)]">
               暂无待审核申请
             </div>
 
-            <p className="mt-2 text-sm text-[#7899A1]">
+            <p className="mt-2 text-sm text-[var(--md-on-surface-variant)]">
               当前没有需要处理的学籍认证申请。
             </p>
           </div>
         ) : (
           <div className="space-y-5">
             {requests.map((request) => {
-              const displayName =
-                profileMap.get(request.user_id) || "未设置昵称";
+              const profile = profileMap.get(request.user_id);
+              const displayName = profile?.display_name || "未设置昵称";
 
-              const realName = getApplicantField(
-                request.applicant_note,
-                "真实姓名"
-              );
+              const program =
+                getApplicantField(request.applicant_note, ["学部"]) ||
+                formatAcademicProgram(profile?.academic_program);
+              const className =
+                getApplicantField(request.applicant_note, ["班级"]) ||
+                profile?.class_name ||
+                "未填写";
+              const realName =
+                getApplicantField(request.applicant_note, [
+                  "姓名",
+                  "真实姓名",
+                ]) || "未填写";
+              const studentId =
+                getApplicantField(request.applicant_note, [
+                  "学号",
+                  "校园卡卡号",
+                ]) || "未填写";
 
-              const className = getApplicantField(
-                request.applicant_note,
-                "班级"
-              );
-
-              const cardNumber = getApplicantField(
-                request.applicant_note,
-                "校园卡卡号"
-              );
+              const createdAtText = new Date(
+                request.created_at
+              ).toLocaleString("zh-CN", { timeZone: "Asia/Shanghai" });
 
               return (
                 <article
                   key={request.id}
-                  className="rounded-2xl border border-[#DCEFF2] bg-white p-6 shadow-sm"
+                  className="rounded-[24px] border border-[var(--md-outline-variant)]/40 bg-[var(--md-surface-container-lowest)] p-6"
                 >
                   <div className="mb-5 flex flex-wrap items-center justify-between gap-3">
                     <div>
-                      <h2 className="text-lg font-bold">
+                      <h2 className="text-lg font-bold text-[var(--md-on-surface)]">
                         {displayName}
                       </h2>
 
-                      <p className="mt-1 text-xs text-[#91AEB5]">
+                      <p className="mt-1 text-xs text-[var(--md-on-surface-variant)]">
                         用户 ID：{request.user_id}
                       </p>
                     </div>
 
-                    <span className="rounded-full bg-[#FFF4DA] px-3 py-1 text-xs font-semibold text-[#A77A2D]">
+                    <span className="rounded-full bg-[var(--md-tertiary-container)] px-3 py-1 text-xs font-bold text-[var(--md-on-tertiary-container)]">
                       待审核
                     </span>
                   </div>
 
-                  <div className="grid gap-4 rounded-xl bg-[#F5FBFC] p-5 sm:grid-cols-2">
-                    <div>
-                      <p className="text-xs text-[#7899A1]">
-                        真实姓名
-                      </p>
-                      <p className="mt-1 font-medium">
-                        {realName}
-                      </p>
-                    </div>
+                  <AdminVerificationDetail
+                    program={program}
+                    className={className}
+                    realName={realName}
+                    studentId={studentId}
+                    createdAtText={createdAtText}
+                  />
 
-                    <div>
-                      <p className="text-xs text-[#7899A1]">
-                        班级
-                      </p>
-                      <p className="mt-1 font-medium">
-                        {className}
-                      </p>
-                    </div>
-
-                    <div>
-                      <p className="text-xs text-[#7899A1]">
-                        校园卡卡号
-                      </p>
-                      <p className="mt-1 font-medium">
-                        {cardNumber}
-                      </p>
-                    </div>
-
-                    <div>
-                      <p className="text-xs text-[#7899A1]">
-                        提交时间
-                      </p>
-                      <p className="mt-1 font-medium">
-                        {new Date(request.created_at).toLocaleString(
-                          "zh-CN",
-                          { timeZone: "Asia/Shanghai" }
-                        )}
-                      </p>
-                    </div>
-                  </div>
-
-                  <div className="mt-5 border-t border-[#E8F1F3] pt-5">
-                    <StudentVerificationReviewActions
-                      verificationId={request.id}
-                    />
-                  </div>
+                  <StudentVerificationReviewActions
+                    verificationId={request.id}
+                  />
                 </article>
               );
             })}

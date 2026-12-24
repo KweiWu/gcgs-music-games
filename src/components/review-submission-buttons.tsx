@@ -1,4 +1,3 @@
-
 "use client";
 
 import { useState } from "react";
@@ -21,10 +20,7 @@ export default function ReviewSubmissionButtons({
   async function review(decision: "approve" | "reject") {
     const actionName = decision === "approve" ? "通过" : "拒绝";
 
-    const confirmed = window.confirm(
-      `确定要${actionName}这条成绩吗？`
-    );
-
+    const confirmed = window.confirm(`确定要${actionName}这条成绩吗？`);
     if (!confirmed) return;
 
     setLoading(true);
@@ -42,14 +38,11 @@ export default function ReviewSubmissionButtons({
         throw new Error("登录状态已失效，请重新登录。");
       }
 
-      const { data, error } = await supabase.rpc(
-        "review_score_submission",
-        {
-          p_submission_id: submissionId,
-          p_decision: decision,
-          p_review_note: reviewNote.trim() || null,
-        }
-      );
+      const { data, error } = await supabase.rpc("review_score_submission", {
+        p_submission_id: submissionId,
+        p_decision: decision,
+        p_review_note: reviewNote.trim() || null,
+      });
 
       if (error) {
         throw new Error(error.message);
@@ -68,9 +61,7 @@ export default function ReviewSubmissionButtons({
       router.refresh();
     } catch (error) {
       setMessage(
-        error instanceof Error
-          ? error.message
-          : "审核时发生未知错误。"
+        error instanceof Error ? error.message : "审核时发生未知错误。"
       );
     } finally {
       setLoading(false);
@@ -78,8 +69,8 @@ export default function ReviewSubmissionButtons({
   }
 
   return (
-    <div className="mt-6 border-t border-cyan-100 pt-5">
-      <label className="mb-2 block text-sm font-semibold text-slate-700">
+    <div className="mt-6 border-t border-[var(--md-outline-variant)]/40 pt-5">
+      <label className="mb-2 block text-xs font-bold tracking-wider text-[var(--md-on-surface-variant)]">
         审核备注（选填）
       </label>
 
@@ -87,9 +78,9 @@ export default function ReviewSubmissionButtons({
         value={reviewNote}
         onChange={(event) => setReviewNote(event.target.value)}
         placeholder="例如：截图清晰，成绩资料正确。"
-        rows={3}
+        rows={2}
         disabled={loading}
-        className="w-full rounded-xl border border-cyan-100 bg-cyan-50/40 px-4 py-3 text-sm text-slate-700 outline-none transition focus:border-cyan-400 focus:ring-2 focus:ring-cyan-100 disabled:opacity-60"
+        className="w-full rounded-2xl border border-[var(--md-outline-variant)] bg-[var(--md-surface-container-low)] px-4 py-3 text-sm text-[var(--md-on-surface)] outline-none transition focus:border-[var(--md-primary)] focus:ring-2 focus:ring-[var(--md-primary)]/20 disabled:opacity-60"
       />
 
       <div className="mt-4 flex flex-wrap gap-3">
@@ -97,7 +88,7 @@ export default function ReviewSubmissionButtons({
           type="button"
           onClick={() => review("approve")}
           disabled={loading}
-          className="rounded-xl bg-cyan-600 px-6 py-3 text-sm font-semibold text-white transition hover:bg-cyan-700 disabled:cursor-not-allowed disabled:opacity-50"
+          className="rounded-full bg-[var(--md-primary)] px-6 py-2.5 text-sm font-bold text-[var(--md-on-primary)] transition hover:brightness-110 disabled:cursor-not-allowed disabled:opacity-50"
         >
           {loading ? "处理中..." : "通过审核"}
         </button>
@@ -106,14 +97,14 @@ export default function ReviewSubmissionButtons({
           type="button"
           onClick={() => review("reject")}
           disabled={loading}
-          className="rounded-xl border border-red-200 bg-white px-6 py-3 text-sm font-semibold text-red-600 transition hover:bg-red-50 disabled:cursor-not-allowed disabled:opacity-50"
+          className="rounded-full border border-[var(--md-error)] bg-transparent px-6 py-2.5 text-sm font-bold text-[var(--md-error)] transition hover:bg-[var(--md-error-container)] hover:text-[var(--md-on-error-container)] disabled:cursor-not-allowed disabled:opacity-50"
         >
           {loading ? "处理中..." : "拒绝成绩"}
         </button>
       </div>
 
       {message && (
-        <p className="mt-4 rounded-xl bg-cyan-50 p-4 text-sm text-slate-700">
+        <p className="mt-4 rounded-2xl bg-[var(--md-secondary-container)] p-4 text-sm text-[var(--md-on-secondary-container)]">
           {message}
         </p>
       )}

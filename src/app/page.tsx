@@ -129,6 +129,40 @@ export default async function Home() {
             avatarUrl={avatarUrl}
           />
         </div>
+
+        {/* Mobile Navigation Strip */}
+        <nav className="mx-auto flex max-w-6xl items-center gap-1.5 overflow-x-auto border-t border-[var(--md-outline-variant)]/25 px-4 py-2 text-xs font-semibold md:hidden">
+          <Link
+            href="/"
+            className="shrink-0 rounded-full bg-[var(--md-secondary-container)] px-3.5 py-1.5 text-[var(--md-on-secondary-container)]"
+          >
+            首页
+          </Link>
+          <Link
+            href="/ranking"
+            className="shrink-0 rounded-full px-3.5 py-1.5 text-[var(--md-on-surface-variant)] transition hover:bg-[var(--md-surface-container-high)]"
+          >
+            排行榜
+          </Link>
+          <Link
+            href="/submit"
+            className="shrink-0 rounded-full px-3.5 py-1.5 text-[var(--md-on-surface-variant)] transition hover:bg-[var(--md-surface-container-high)]"
+          >
+            提交成绩
+          </Link>
+          <Link
+            href="/verification"
+            className="shrink-0 rounded-full px-3.5 py-1.5 text-[var(--md-on-surface-variant)] transition hover:bg-[var(--md-surface-container-high)]"
+          >
+            学籍认证
+          </Link>
+          <Link
+            href="/arcade"
+            className="shrink-0 rounded-full px-3.5 py-1.5 text-[var(--md-on-surface-variant)] transition hover:bg-[var(--md-surface-container-high)]"
+          >
+            Arcade 模拟器
+          </Link>
+        </nav>
       </header>
 
       <div className="mx-auto max-w-6xl px-6 py-8 md:py-12">
@@ -169,7 +203,14 @@ export default async function Home() {
                 打开 Arcade 模拟器
               </Link>
 
-              {!user && (
+              {user ? (
+                <Link
+                  href="/submit"
+                  className="rounded-full border border-[var(--md-outline-variant)] bg-[var(--md-surface-container-lowest)]/85 px-7 py-3.5 text-sm font-bold text-[var(--md-primary)] transition hover:bg-[var(--md-surface-container-lowest)]"
+                >
+                  上传成绩
+                </Link>
+              ) : (
                 <Link
                   href="/register"
                   className="rounded-full border border-[var(--md-outline-variant)] bg-[var(--md-surface-container-lowest)]/85 px-7 py-3.5 text-sm font-bold text-[var(--md-primary)] transition hover:bg-[var(--md-surface-container-lowest)]"
@@ -287,7 +328,7 @@ export default async function Home() {
             </p>
 
             <p className="mt-1.5 text-sm text-[var(--md-on-surface-variant)]">
-              绑定水鱼账号或手动提交成绩，立即参与全校排名
+              绑定水鱼 / 落雪查分器一键同步，或手动提交成绩截图，立即参与全校排名
             </p>
           </div>
         </section>

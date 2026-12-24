@@ -1,4 +1,3 @@
-
 "use client";
 
 import { useState } from "react";
@@ -54,16 +53,14 @@ export default function StudentVerificationReviewActions({
 
       setMessage(
         decision === "verified"
-          ? "学籍认证已通过。成绩审核状态没有改变。"
+          ? "学籍认证已通过。"
           : "申请已驳回，学生可以根据原因重新提交申请。"
       );
 
       router.refresh();
     } catch (error) {
       setMessage(
-        error instanceof Error
-          ? error.message
-          : "审核失败，请稍后重试。"
+        error instanceof Error ? error.message : "审核失败，请稍后重试。"
       );
     } finally {
       setLoading(false);
@@ -71,10 +68,10 @@ export default function StudentVerificationReviewActions({
   }
 
   return (
-    <div className="mt-5 border-t border-cyan-100 pt-5">
+    <div className="mt-5 border-t border-[var(--md-outline-variant)]/40 pt-5">
       <label
         htmlFor={"verification-note-" + verificationId}
-        className="mb-2 block text-sm font-semibold text-slate-700"
+        className="mb-2 block text-xs font-bold tracking-wider text-[var(--md-on-surface-variant)]"
       >
         驳回原因（驳回时必填）
       </label>
@@ -84,10 +81,10 @@ export default function StudentVerificationReviewActions({
         value={note}
         onChange={(event) => setNote(event.target.value)}
         maxLength={1000}
-        rows={3}
+        rows={2}
         disabled={loading}
-        placeholder="请填写驳回原因。"
-        className="w-full rounded-xl border border-cyan-100 bg-cyan-50/40 px-4 py-3 text-sm text-slate-700 outline-none transition focus:border-cyan-400 focus:ring-2 focus:ring-cyan-100 disabled:opacity-60"
+        placeholder="如需驳回，请填写原因（例如：班级或学号格式有误）。"
+        className="w-full rounded-2xl border border-[var(--md-outline-variant)] bg-[var(--md-surface-container-low)] px-4 py-3 text-sm text-[var(--md-on-surface)] outline-none transition focus:border-[var(--md-primary)] focus:ring-2 focus:ring-[var(--md-primary)]/20 disabled:opacity-60"
       />
 
       <div className="mt-4 flex flex-wrap gap-3">
@@ -95,7 +92,7 @@ export default function StudentVerificationReviewActions({
           type="button"
           onClick={() => review("verified")}
           disabled={loading}
-          className="rounded-xl bg-emerald-600 px-6 py-3 text-sm font-semibold text-white transition hover:bg-emerald-700 disabled:cursor-wait disabled:opacity-50"
+          className="rounded-full bg-[var(--md-primary)] px-6 py-2.5 text-sm font-bold text-[var(--md-on-primary)] transition hover:brightness-110 disabled:cursor-wait disabled:opacity-50"
         >
           {loading ? "处理中…" : "通过学籍认证"}
         </button>
@@ -104,7 +101,7 @@ export default function StudentVerificationReviewActions({
           type="button"
           onClick={() => review("rejected")}
           disabled={loading}
-          className="rounded-xl border border-red-200 bg-white px-6 py-3 text-sm font-semibold text-red-600 transition hover:bg-red-50 disabled:cursor-wait disabled:opacity-50"
+          className="rounded-full border border-[var(--md-error)] bg-transparent px-6 py-2.5 text-sm font-bold text-[var(--md-error)] transition hover:bg-[var(--md-error-container)] hover:text-[var(--md-on-error-container)] disabled:cursor-wait disabled:opacity-50"
         >
           驳回并说明原因
         </button>
@@ -113,7 +110,7 @@ export default function StudentVerificationReviewActions({
       {message && (
         <p
           role="status"
-          className="mt-4 rounded-xl bg-cyan-50 p-4 text-sm leading-6 text-slate-700"
+          className="mt-4 rounded-2xl bg-[var(--md-secondary-container)] p-4 text-sm leading-6 text-[var(--md-on-secondary-container)]"
         >
           {message}
         </p>

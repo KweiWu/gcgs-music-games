@@ -1,204 +1,224 @@
-
 "use client";
 
 import { useState } from "react";
 import { useRouter } from "next/navigation";
-import { createClient } from "@/lib/supabase/client";
 
-export default function StudentVerificationForm() {
+type StudentVerificationFormProps = {
+  initialAcademicProgram?: string | null;
+  initialClassName?: string | null;
+};
+
+export default function StudentVerificationForm({
+  initialAcademicProgram,
+  initialClassName,
+}: StudentVerificationFormProps) {
   const router = useRouter();
 
+  const [academicProgram, setAcademicProgram] = useState(
+    initialAcademicProgram || ""
+  );
+  const [className, setClassName] = useState(
+    initialClassName && initialClassName !== "鸽小站认证"
+      ? initialClassName
+      : ""
+  );
   const [realName, setRealName] = useState("");
-  const [cardNumber, setCardNumber] = useState("");
+  const [studentId, setStudentId] = useState("");
   const [loading, setLoading] = useState(false);
-  const [message, setMessage] = useState("");
+  const [notice, setNotice] = useState<{
+    tone: "success" | "error";
+    text: string;
+  } | null>(null);
 
-  async function handleSubmit(
-    event: React.FormEvent<HTMLFormElement>
-  ) {
+  async function handleSubmit(event: React.FormEvent<HTMLFormElement>) {
     event.preventDefault();
-    setMessage("");
+    setNotice(null);
 
-    const name = realName.trim();
-    const card = cardNumber.trim();
+    const trimmedClass = className.trim();
+    const trimmedName = realName.trim();
+    const trimmedStudentId = studentId.trim();
 
-    if (name.length < 2 || name.length > 80) {
-      setMessage("请填写 2 至 80 个字符的真实姓名。");
+    if (!academicProgram) {
+      setNotice({ tone: "error", text: "请选择你所在的学部。" });
       return;
     }
 
-    if (card.length < 4 || card.length > 40) {
-      setMessage("请填写 4 至 40 个字符的校园卡卡号。");
+    if (trimmedClass.length < 1 || trimmedClass.length > 30) {
+      setNotice({ tone: "error", text: "请填写 1 至 30 个字符的班级。" });
+      return;
+    }
+
+    if (trimmedName.length < 2 || trimmedName.length > 80) {
+      setNotice({
+        tone: "error",
+        text: "请填写 2 至 80 个字符的姓名（中文或英文均可）。",
+      });
+      return;
+    }
+
+    if (trimmedStudentId.length < 2 || trimmedStudentId.length > 40) {
+      setNotice({ tone: "error", text: "请填写 2 至 40 个字符的学号。" });
       return;
     }
 
     setLoading(true);
 
     try {
-      const supabase = createClient();
+      const response = await fetch("/api/verification", {
+        method: "POST",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify({
+          academicProgram,
+          className: trimmedClass,
+          realName: trimmedName,
+          studentId: trimmedStudentId,
+        }),
+      });
 
-      const {
-        data: { user },
-        error: authError,
-      } = await supabase.auth.getUser();
+      const contentType = response.headers.get("content-type") || "";
+      const result = contentType.includes("application/json")
+        ? ((await response.json()) as {
+            success?: boolean;
+            message?: string;
+            error?: string;
+          })
+        : null;
 
-      if (authError || !user) {
-        throw new Error("登录状态已失效，请重新登录。");
+      if (!response.ok || !result?.success) {
+        throw new Error(result?.error || "提交失败，请稍后重试。");
       }
 
-      const { data: profile, error: profileError } =
-        await supabase
-          .from("profiles")
-          .select(
-            "class_name, account_status, student_verification_status"
-          )
-          .eq("user_id", user.id)
-          .single();
-
-      if (profileError || !profile) {
-        throw new Error("无法读取个人资料，请稍后重试。");
-      }
-
-      if (profile.account_status !== "active") {
-        throw new Error("当前账号不可提交学籍认证申请。");
-      }
-
-      if (profile.student_verification_status === "verified") {
-        throw new Error("你的学籍已经认证通过。");
-      }
-
-      const studentClass = profile.class_name?.trim();
-
-      if (!studentClass) {
-        throw new Error("个人资料中没有班级信息，请先完善个人资料。");
-      }
-
-      const { data: existingRequests, error: requestCheckError } =
-        await supabase
-          .from("student_verification_requests")
-          .select("id")
-          .eq("user_id", user.id)
-          .eq("status", "pending")
-          .limit(1);
-
-      if (requestCheckError) {
-        throw new Error("无法检查现有申请，请稍后重试。");
-      }
-
-      if (existingRequests && existingRequests.length > 0) {
-        throw new Error("你已有一份待审核申请，请等待管理员处理。");
-      }
-
-      const applicantNote = [
-        `真实姓名：${name}`,
-        `班级：${studentClass}`,
-        `校园卡卡号：${card}`,
-      ].join("\n");
-
-      const { error: insertError } = await supabase
-        .from("student_verification_requests")
-        .insert({
-          user_id: user.id,
-          applicant_note: applicantNote,
-          status: "pending",
-        });
-
-      if (insertError) {
-        throw new Error("申请提交失败，请稍后重试。");
-      }
-
-      setMessage("申请已提交，管理员核验通过后学籍状态会更新。");
+      setNotice({
+        tone: "success",
+        text: result.message || "申请已提交，等待审核通过后学籍状态会自动更新。",
+      });
       router.refresh();
     } catch (error) {
-      setMessage(
-        error instanceof Error
-          ? error.message
-          : "提交失败，请稍后重试。"
-      );
+      setNotice({
+        tone: "error",
+        text:
+          error instanceof Error ? error.message : "提交失败，请稍后重试。",
+      });
     } finally {
       setLoading(false);
     }
   }
 
   return (
-    <form
-      onSubmit={handleSubmit}
-      className="mt-6 space-y-5"
-    >
+    <form onSubmit={handleSubmit} className="mt-6 space-y-5">
+      <div className="rounded-2xl border border-[var(--md-primary)]/30 bg-[var(--md-primary-container)]/45 p-4">
+        <p className="text-xs font-bold tracking-wider text-[var(--md-primary)]">
+          🔒 隐私保护承诺
+        </p>
+        <p className="mt-1.5 text-xs leading-6 text-[var(--md-on-surface)]">
+          无需上传证件照片。你填写的姓名与学号受严格隐私保护，
+          <strong className="font-bold">保证开发者不会在日常运营中随意调阅或查看</strong>
+          （后台默认折叠隐藏敏感信息），且绝不会在排行榜、个人主页或任何公开接口中展示，仅限核验本校学生身份使用。
+        </p>
+      </div>
+
+      <div className="grid gap-4 sm:grid-cols-2">
+        <div>
+          <label
+            htmlFor="student-program"
+            className="mb-2 block text-xs font-bold tracking-wider text-[var(--md-on-surface-variant)]"
+          >
+            所属学部 <span className="text-[var(--md-error)]">*</span>
+          </label>
+          <select
+            id="student-program"
+            required
+            value={academicProgram}
+            onChange={(event) => setAcademicProgram(event.target.value)}
+            className="w-full rounded-2xl border border-[var(--md-outline-variant)] bg-[var(--md-surface-container-lowest)] px-4 py-3 text-sm text-[var(--md-on-surface)] outline-none transition focus:border-[var(--md-primary)] focus:ring-2 focus:ring-[var(--md-primary)]/20"
+          >
+            <option value="">请选择所属学部</option>
+            <option value="a_level">A-Level</option>
+            <option value="ap">AP</option>
+            <option value="ib">IB</option>
+            <option value="mainland_gaokao">国内普高</option>
+          </select>
+        </div>
+
+        <div>
+          <label
+            htmlFor="student-class"
+            className="mb-2 block text-xs font-bold tracking-wider text-[var(--md-on-surface-variant)]"
+          >
+            班级 <span className="text-[var(--md-error)]">*</span>
+          </label>
+          <input
+            id="student-class"
+            type="text"
+            required
+            maxLength={30}
+            value={className}
+            onChange={(event) => setClassName(event.target.value)}
+            className="w-full rounded-2xl border border-[var(--md-outline-variant)] bg-[var(--md-surface-container-lowest)] px-4 py-3 text-sm text-[var(--md-on-surface)] outline-none transition focus:border-[var(--md-primary)] focus:ring-2 focus:ring-[var(--md-primary)]/20"
+            placeholder="例如：G11A"
+          />
+        </div>
+      </div>
+
       <div>
         <label
           htmlFor="student-real-name"
           className="mb-2 block text-xs font-bold tracking-wider text-[var(--md-on-surface-variant)]"
         >
-          真实姓名 <span className="text-[var(--md-error)]">*</span>
+          姓名（中文或英文均可） <span className="text-[var(--md-error)]">*</span>
         </label>
-
         <input
           id="student-real-name"
           type="text"
           required
+          minLength={2}
           maxLength={80}
           autoComplete="name"
           value={realName}
           onChange={(event) => setRealName(event.target.value)}
           className="w-full rounded-2xl border border-[var(--md-outline-variant)] bg-[var(--md-surface-container-lowest)] px-4 py-3 text-sm text-[var(--md-on-surface)] outline-none transition focus:border-[var(--md-primary)] focus:ring-2 focus:ring-[var(--md-primary)]/20"
-          placeholder="与校园卡上的姓名一致"
+          placeholder="例如：张三 或 Alex Zhang"
         />
-      </div>
-
-      <div>
-        <p className="mb-2 text-xs font-bold tracking-wider text-[var(--md-on-surface-variant)]">
-          班级
-        </p>
-
-        <p className="rounded-2xl bg-[var(--md-secondary-container)]/60 px-4 py-3 text-sm text-[var(--md-on-secondary-container)]">
-          班级将使用注册时填写的个人资料，不需要重复填写。
-        </p>
       </div>
 
       <div>
         <label
-          htmlFor="student-card-number"
+          htmlFor="student-id-number"
           className="mb-2 block text-xs font-bold tracking-wider text-[var(--md-on-surface-variant)]"
         >
-          校园卡卡号 <span className="text-[var(--md-error)]">*</span>
+          学号 <span className="text-[var(--md-error)]">*</span>
         </label>
-
         <input
-          id="student-card-number"
+          id="student-id-number"
           type="text"
           required
-          minLength={4}
+          minLength={2}
           maxLength={40}
           autoComplete="off"
-          value={cardNumber}
-          onChange={(event) => setCardNumber(event.target.value)}
+          value={studentId}
+          onChange={(event) => setStudentId(event.target.value)}
           className="w-full rounded-2xl border border-[var(--md-outline-variant)] bg-[var(--md-surface-container-lowest)] px-4 py-3 text-sm text-[var(--md-on-surface)] outline-none transition focus:border-[var(--md-primary)] focus:ring-2 focus:ring-[var(--md-primary)]/20"
-          placeholder="请输入校园卡上的卡号"
+          placeholder="请输入你的学生学号"
         />
-
-        <p className="mt-2 text-xs leading-5 text-[var(--md-on-surface-variant)]">
-          请仔细核对卡号，确保填写准确。
-        </p>
       </div>
 
-      <div className="rounded-2xl bg-[var(--md-surface-container-high)] p-4 text-xs leading-6 text-[var(--md-on-surface-variant)]">
-        真实姓名、班级和校园卡卡号仅用于学籍人工核验，不会公开显示。
-      </div>
-
-      {message && (
+      {notice && (
         <p
           role="status"
-          className="rounded-2xl bg-[var(--md-primary-container)]/60 p-4 text-sm leading-6 text-[var(--md-on-primary-container)]"
+          className={`rounded-2xl p-4 text-sm leading-6 ${
+            notice.tone === "success"
+              ? "bg-[var(--md-primary-container)] text-[var(--md-on-primary-container)]"
+              : "bg-[var(--md-error-container)] text-[var(--md-on-error-container)]"
+          }`}
         >
-          {message}
+          {notice.text}
         </p>
       )}
 
       <button
         type="submit"
         disabled={loading}
-        className="w-full rounded-xl bg-cyan-600 px-6 py-3.5 text-sm font-semibold text-white transition hover:bg-cyan-700 disabled:cursor-wait disabled:opacity-60"
+        className="w-full rounded-full bg-[var(--md-primary)] px-6 py-3.5 text-sm font-bold text-[var(--md-on-primary)] transition hover:brightness-110 disabled:cursor-wait disabled:opacity-60"
       >
         {loading ? "正在提交…" : "提交学籍认证申请"}
       </button>

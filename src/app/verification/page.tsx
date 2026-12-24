@@ -1,9 +1,9 @@
-
 import Link from "next/link";
 import { connection } from "next/server";
 import { redirect } from "next/navigation";
 import StudentVerificationForm from "@/components/student-verification-form";
 import { createClient } from "@/lib/supabase/server";
+import { formatAcademicProgram } from "@/lib/programs";
 
 export const instant = false;
 
@@ -18,21 +18,23 @@ export default async function VerificationPage() {
 
   if (!user) redirect("/login");
 
-  const [{ data: profile, error: profileError }, { data: requests, error: requestError }] =
-    await Promise.all([
-      supabase
-        .from("profiles")
-        .select("student_verification_status, class_name")
-        .eq("user_id", user.id)
-        .maybeSingle(),
+  const [
+    { data: profile, error: profileError },
+    { data: requests, error: requestError },
+  ] = await Promise.all([
+    supabase
+      .from("profiles")
+      .select("student_verification_status, class_name, academic_program")
+      .eq("user_id", user.id)
+      .maybeSingle(),
 
-      supabase
-        .from("student_verification_requests")
-        .select("id, status, reviewer_note, created_at")
-        .eq("user_id", user.id)
-        .order("created_at", { ascending: false })
-        .limit(1),
-    ]);
+    supabase
+      .from("student_verification_requests")
+      .select("id, status, reviewer_note, created_at")
+      .eq("user_id", user.id)
+      .order("created_at", { ascending: false })
+      .limit(1),
+  ]);
 
   const error = profileError || requestError;
   const latest = requests?.[0];
@@ -53,11 +55,11 @@ export default async function VerificationPage() {
           </span>
 
           <h1 className="mt-5 text-3xl font-black tracking-tight text-[var(--md-on-surface)]">
-            学籍人工审核
+            学籍认证
           </h1>
 
           <p className="mt-2.5 text-sm leading-7 text-[var(--md-on-surface-variant)]">
-            填写真实姓名，并上传学生证或校园卡照片。管理员核验通过后，你的账号才会获得已认证状态。
+            只需填写所属学部、班级、姓名（中英文均可）和学号即可完成认证申请，无需上传证件照片。
           </p>
 
           {error ? (
@@ -65,29 +67,26 @@ export default async function VerificationPage() {
               暂时无法读取申请状态，请稍后刷新。
             </p>
           ) : profile?.student_verification_status === "verified" ? (
-            <div className="mt-6 rounded-[24px] bg-emerald-100/80 p-5">
-              <p className="font-bold text-emerald-900">
-                学籍已认证
+            <div className="mt-6 rounded-[24px] bg-[var(--md-primary-container)]/70 p-5 text-[var(--md-on-primary-container)]">
+              <p className="font-bold">学籍已认证 ✓</p>
+
+              <p className="mt-2 text-sm">
+                所属学部：{formatAcademicProgram(profile.academic_program)} · 班级：
+                {profile.class_name || "未填写"}
               </p>
 
-              <p className="mt-2 text-sm text-emerald-800">
-                审核确认班级：{profile.class_name || "请联系管理员补充"}
-              </p>
-
-              <p className="mt-2 text-sm leading-6 text-emerald-800">
-                成绩审核仍单独进行；学籍认证不会自动通过任何成绩。
+              <p className="mt-2 text-xs leading-6 opacity-90">
+                你的身份已通过核验，现在可以直接从查分器同步上传成绩或手动提交成绩截图。
               </p>
             </div>
           ) : latest?.status === "pending" ? (
-            <div className="mt-6 rounded-[24px] bg-amber-100/80 p-5">
-              <p className="font-bold text-amber-900">
-                申请正在等待管理员审核
-              </p>
+            <div className="mt-6 rounded-[24px] bg-[var(--md-secondary-container)] p-5 text-[var(--md-on-secondary-container)]">
+              <p className="font-bold">申请正在等待核验</p>
 
-              <p className="mt-2 text-sm leading-6 text-amber-800">
+              <p className="mt-2 text-sm leading-6">
                 申请提交于{" "}
-                {new Date(latest.created_at).toLocaleString("zh-CN")}。
-                审核期间不能重复提交。
+                {new Date(latest.created_at).toLocaleString("zh-CN")}
+                。核验期间无需重复提交；你的姓名与学号受隐私保护，保证开发者不会随意查看或公开。
               </p>
             </div>
           ) : (
@@ -99,18 +98,21 @@ export default async function VerificationPage() {
                   </p>
 
                   <p className="mt-2 whitespace-pre-wrap text-sm leading-6 text-[var(--md-on-error-container)]">
-                    {latest.reviewer_note || "请检查资料后重新提交。"}
+                    {latest.reviewer_note || "请核对学部、班级、姓名与学号后重新提交。"}
                   </p>
                 </div>
               )}
 
-              <StudentVerificationForm />
+              <StudentVerificationForm
+                initialAcademicProgram={profile?.academic_program}
+                initialClassName={profile?.class_name}
+              />
             </>
           )}
         </section>
 
         <p className="mt-6 text-center text-xs text-[var(--md-on-surface-variant)]">
-          学籍认证与游戏成绩审核分开处理
+          个人敏感信息仅限本校学籍核验，保证开发者不会日常查看或对外展示
         </p>
       </div>
     </main>

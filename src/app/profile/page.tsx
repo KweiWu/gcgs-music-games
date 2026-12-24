@@ -9,6 +9,7 @@ import AvatarUpload from "@/components/avatar-upload";
 import WaterfishRecordsPreview from "@/components/waterfish-records-preview";
 import LxnsRecordsPreview from "@/components/lxns-records-preview";
 import ProviderDisconnectButton from "@/components/provider-disconnect-button";
+import { formatAcademicProgram } from "@/lib/programs";
 
 export const instant = false;
 
@@ -94,7 +95,7 @@ const GEXZH_STATUS_MESSAGES: Record<
   },
   missing_config: {
     tone: "error",
-    text: "服务端尚未配置鸽小站 OAuth 凭据（GEXZH_CLIENT_ID / SECRET），请联系管理员检查环境变量。",
+    text: "鸽小站登录应用正在审核接入中，待审核通过配置密钥后即可启用免审绑定，目前请先使用下方学籍认证。",
   },
   oauth_error: {
     tone: "error",
@@ -142,14 +143,14 @@ export default async function ProfilePage({ searchParams }: ProfilePageProps) {
       search: "avatar.webp",
     });
 
-  const hasAvatar = avatarFiles?.some(
-    (file) => file.name === "avatar.webp"
-  );
+  const avatarFile = avatarFiles?.find((file) => file.name === "avatar.webp");
 
-  const currentAvatar = hasAvatar
-    ? supabase.storage
-        .from("avatars")
-        .getPublicUrl(`${user.id}/avatar.webp`).data.publicUrl
+  const currentAvatar = avatarFile
+    ? `${
+        supabase.storage
+          .from("avatars")
+          .getPublicUrl(`${user.id}/avatar.webp`).data.publicUrl
+      }?t=${avatarFile.updated_at ?? "0"}`
     : null;
 
   // 查询当前用户的第三方绑定状态（水鱼 + 落雪 + 鸽小站）
@@ -234,7 +235,7 @@ export default async function ProfilePage({ searchParams }: ProfilePageProps) {
                   所属学部
                 </p>
                 <p className="mt-1 font-semibold text-[var(--md-on-surface)]">
-                  {profile?.academic_program || "暂无资料"}
+                  {formatAcademicProgram(profile?.academic_program)}
                 </p>
               </div>
 
@@ -243,10 +244,10 @@ export default async function ProfilePage({ searchParams }: ProfilePageProps) {
                   班级
                 </p>
                 <p className="mt-1 font-semibold text-[var(--md-on-surface)]">
-                  {profile?.class_name || "学籍认证通过后由管理员确认"}
+                  {profile?.class_name || "待填写"}
                 </p>
                 <p className="mt-1 text-xs text-[var(--md-on-surface-variant)]">
-                  班级信息由管理员通过学籍认证申请确认。
+                  学籍认证提交时可确认所属学部与班级。
                 </p>
               </div>
 

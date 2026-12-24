@@ -1,4 +1,3 @@
-
 "use client";
 
 import { useState } from "react";
@@ -10,6 +9,24 @@ type ChartMatch = {
   difficulty: string;
   identity_type: "official" | "manual" | "legacy";
 };
+
+function isMissingSchemaError(error: {
+  code?: string;
+  message?: string;
+} | null): boolean {
+  if (!error) return false;
+  const code = error.code || "";
+  const msg = (error.message || "").toLowerCase();
+  return (
+    code === "PGRST205" ||
+    code === "PGRST204" ||
+    code === "42P01" ||
+    code === "42703" ||
+    msg.includes("could not find the table") ||
+    msg.includes("could not find the 'chart_id' column") ||
+    msg.includes("does not exist")
+  );
+}
 
 export default function ScoreSubmissionForm() {
   const [game, setGame] = useState("maimai_dx");
@@ -82,8 +99,12 @@ export default function ScoreSubmissionForm() {
       return;
     }
 
-    if (!Number.isInteger(scoreValue) || scoreValue < 0) {
-      setMessage("请输入有效的整数分数。");
+    if (
+      !Number.isInteger(scoreValue) ||
+      scoreValue < 0 ||
+      scoreValue > 1_100_000
+    ) {
+      setMessage("请输入有效的整数分数（0 至 1,100,000）。");
       return;
     }
 
@@ -109,9 +130,7 @@ export default function ScoreSubmissionForm() {
 
       const { data: profile, error: profileError } = await supabase
         .from("profiles")
-        .select(
-          "account_status, student_verification_status, class_name"
-        )
+        .select("account_status, student_verification_status, class_name")
         .eq("user_id", user.id)
         .single();
 
@@ -124,79 +143,79 @@ export default function ScoreSubmissionForm() {
         profile.student_verification_status !== "verified" ||
         !profile.class_name?.trim()
       ) {
-        throw new Error("请先完成学籍认证并填写班级，才能提交成绩。");
+        throw new Error("请先完成学籍认证，才能提交成绩。");
       }
 
-      // 只匹配正式曲目，不自动使用历史 legacy 曲目。
+      // 兼容新旧数据库：若启用了 charts 表则先匹配谱面，否则自动跳过直接提交成绩
+      let chartId: string | null = null;
       const { data: charts, error: chartError } = await supabase
         .from("charts")
         .select("id, song_title, difficulty, identity_type")
         .eq("game", game)
         .in("identity_type", ["official", "manual"]);
 
-      if (chartError) {
+      if (chartError && !isMissingSchemaError(chartError)) {
         throw new Error(`查询曲目失败：${chartError.message}`);
       }
 
-      const normalizedTitle = title.toLocaleLowerCase();
-
-      const matches = ((charts ?? []) as ChartMatch[]).filter((chart) => {
-        return (
-          chart.song_title.trim().toLocaleLowerCase() === normalizedTitle &&
-          chart.difficulty.trim().toUpperCase() === normalizedDifficulty
-        );
-      });
-
-      if (matches.length !== 1) {
-        // 没有唯一匹配曲目：创建曲目申请，不上传截图，也不提交成绩。
-        const { data: pendingRequests, error: pendingError } = await supabase
-          .from("chart_requests")
-          .select("id, song_title, difficulty")
-          .eq("user_id", user.id)
-          .eq("status", "pending")
-          .limit(1);
-
-        if (pendingError) {
-          throw new Error(`查询待审核曲目申请失败：${pendingError.message}`);
-        }
-
-        if (pendingRequests && pendingRequests.length > 0) {
-          throw new Error(
-            `你已有一条待审核的曲目申请（${pendingRequests[0].song_title} - ${pendingRequests[0].difficulty}）。请等待审核完成后再申请其他曲目。`
+      if (!chartError) {
+        const normalizedTitle = title.toLocaleLowerCase();
+        const matches = ((charts ?? []) as ChartMatch[]).filter((chart) => {
+          return (
+            chart.song_title.trim().toLocaleLowerCase() === normalizedTitle &&
+            chart.difficulty.trim().toUpperCase() === normalizedDifficulty
           );
-        }
+        });
 
-        const { error: requestError } = await supabase
-          .from("chart_requests")
-          .insert({
-            user_id: user.id,
-            game,
-            song_title: title,
-            difficulty: difficulty.trim(),
-            status: "pending",
-          });
+        if (matches.length !== 1) {
+          const { data: pendingRequests, error: pendingError } = await supabase
+            .from("chart_requests")
+            .select("id, song_title, difficulty")
+            .eq("user_id", user.id)
+            .eq("status", "pending")
+            .limit(1);
 
-        if (requestError) {
-          if (requestError.code === "23505") {
-            throw new Error("你已有一条待审核的曲目申请，请等待审核完成。");
+          if (!pendingError || !isMissingSchemaError(pendingError)) {
+            if (pendingError) {
+              throw new Error(`查询待审核曲目申请失败：${pendingError.message}`);
+            }
+
+            if (pendingRequests && pendingRequests.length > 0) {
+              throw new Error(
+                `你已有一条待审核的曲目申请（${pendingRequests[0].song_title} - ${pendingRequests[0].difficulty}）。请等待审核完成后再申请其他曲目。`
+              );
+            }
+
+            const { error: requestError } = await supabase
+              .from("chart_requests")
+              .insert({
+                user_id: user.id,
+                game,
+                song_title: title,
+                difficulty: difficulty.trim(),
+                status: "pending",
+              });
+
+            if (requestError) {
+              if (requestError.code === "23505") {
+                throw new Error("你已有一条待审核的曲目申请，请等待审核完成。");
+              }
+              throw new Error(`曲目申请提交失败：${requestError.message}`);
+            }
+
+            setSuccess(true);
+            setMessage(
+              matches.length === 0
+                ? "暂未找到这首曲目的正式记录，已提交曲目申请。管理员审核通过后，请重新提交成绩。截图尚未上传。"
+                : "找到多个同名同难度曲目，无法安全确定具体曲目。已提交曲目申请，请等待管理员审核。截图尚未上传。"
+            );
+            return;
           }
-
-          throw new Error(`曲目申请提交失败：${requestError.message}`);
+        } else {
+          chartId = matches[0].id;
         }
-
-        setSuccess(true);
-        setMessage(
-          matches.length === 0
-            ? "暂未找到这首曲目的正式记录，已提交曲目申请。管理员审核通过后，请重新提交成绩。截图尚未上传。"
-            : "找到多个同名同难度曲目，无法安全确定具体曲目。已提交曲目申请，请等待管理员审核。截图尚未上传。"
-        );
-
-        return;
       }
 
-      const chartId = matches[0].id;
-
-      // 只有确认唯一曲目后才上传截图。
       const extension = image.type === "image/png" ? "png" : "jpg";
       imagePath = `${user.id}/${crypto.randomUUID()}.${extension}`;
 
@@ -212,20 +231,28 @@ export default function ScoreSubmissionForm() {
         throw new Error(`截图上传失败：${uploadError.message}`);
       }
 
-      const { error: insertError } = await supabase
+      const basePayload: Record<string, unknown> = {
+        user_id: user.id,
+        game,
+        song_title: title,
+        difficulty: difficulty.trim(),
+        score: scoreValue,
+        rating: ratingValue,
+        achieved_on: achievedOn,
+        evidence_path: imagePath,
+        status: "pending",
+      };
+
+      let { error: insertError } = await supabase
         .from("score_submissions")
-        .insert({
-          user_id: user.id,
-          chart_id: chartId,
-          game,
-          song_title: title,
-          difficulty: difficulty.trim(),
-          score: scoreValue,
-          rating: ratingValue,
-          achieved_on: achievedOn,
-          evidence_path: imagePath,
-          status: "pending",
-        });
+        .insert(chartId ? { ...basePayload, chart_id: chartId } : basePayload);
+
+      if (insertError && chartId && isMissingSchemaError(insertError)) {
+        const retry = await supabase
+          .from("score_submissions")
+          .insert(basePayload);
+        insertError = retry.error;
+      }
 
       if (insertError) {
         throw new Error(`成绩提交失败：${insertError.message}`);
@@ -264,9 +291,9 @@ export default function ScoreSubmissionForm() {
   }
 
   return (
-    <form onSubmit={handleSubmit} className="space-y-6">
+    <form onSubmit={handleSubmit} className="space-y-5">
       <div>
-        <label className="mb-2 block text-sm font-semibold text-slate-700">
+        <label className="mb-2 block text-xs font-bold tracking-wider text-[var(--md-on-surface-variant)]">
           选择游戏
         </label>
         <select
@@ -275,7 +302,7 @@ export default function ScoreSubmissionForm() {
             setGame(e.target.value);
             setRating("");
           }}
-          className="w-full rounded-xl border border-cyan-100 bg-white px-4 py-3 text-slate-700 outline-none focus:border-cyan-400"
+          className="w-full rounded-2xl border border-[var(--md-outline-variant)] bg-[var(--md-surface-container-lowest)] px-4 py-3 text-sm text-[var(--md-on-surface)] outline-none transition focus:border-[var(--md-primary)] focus:ring-2 focus:ring-[var(--md-primary)]/20"
         >
           <option value="maimai_dx">maimai DX</option>
           <option value="chunithm">CHUNITHM</option>
@@ -283,7 +310,7 @@ export default function ScoreSubmissionForm() {
       </div>
 
       <div>
-        <label className="mb-2 block text-sm font-semibold text-slate-700">
+        <label className="mb-2 block text-xs font-bold tracking-wider text-[var(--md-on-surface-variant)]">
           歌曲名称
         </label>
         <input
@@ -292,20 +319,20 @@ export default function ScoreSubmissionForm() {
           maxLength={120}
           value={songTitle}
           onChange={(e) => setSongTitle(e.target.value)}
-          placeholder="请输入歌曲名称"
-          className="w-full rounded-xl border border-cyan-100 px-4 py-3 text-slate-700 outline-none focus:border-cyan-400"
+          placeholder="请输入代表曲目名称"
+          className="w-full rounded-2xl border border-[var(--md-outline-variant)] bg-[var(--md-surface-container-lowest)] px-4 py-3 text-sm text-[var(--md-on-surface)] outline-none transition focus:border-[var(--md-primary)] focus:ring-2 focus:ring-[var(--md-primary)]/20"
         />
       </div>
 
       <div>
-        <label className="mb-2 block text-sm font-semibold text-slate-700">
+        <label className="mb-2 block text-xs font-bold tracking-wider text-[var(--md-on-surface-variant)]">
           难度
         </label>
         <select
           required
           value={difficulty}
           onChange={(e) => setDifficulty(e.target.value)}
-          className="w-full rounded-xl border border-cyan-100 bg-white px-4 py-3 text-slate-700 outline-none focus:border-cyan-400"
+          className="w-full rounded-2xl border border-[var(--md-outline-variant)] bg-[var(--md-surface-container-lowest)] px-4 py-3 text-sm text-[var(--md-on-surface)] outline-none transition focus:border-[var(--md-primary)] focus:ring-2 focus:ring-[var(--md-primary)]/20"
         >
           <option value="">请选择难度</option>
           <option value="BASIC">BASIC</option>
@@ -318,8 +345,8 @@ export default function ScoreSubmissionForm() {
       </div>
 
       <div>
-        <label className="mb-2 block text-sm font-semibold text-slate-700">
-          Rating
+        <label className="mb-2 block text-xs font-bold tracking-wider text-[var(--md-on-surface-variant)]">
+          玩家总 Rating
         </label>
         <input
           type="number"
@@ -334,33 +361,36 @@ export default function ScoreSubmissionForm() {
               ? "例如：12091（最高 16500）"
               : "例如：16.500（最高 17.502）"
           }
-          className="w-full rounded-xl border border-cyan-100 px-4 py-3 text-slate-700 outline-none focus:border-cyan-400"
+          className="w-full rounded-2xl border border-[var(--md-outline-variant)] bg-[var(--md-surface-container-lowest)] px-4 py-3 text-sm text-[var(--md-on-surface)] outline-none transition focus:border-[var(--md-primary)] focus:ring-2 focus:ring-[var(--md-primary)]/20"
         />
-        <p className="mt-2 text-xs text-slate-400">
+        <p className="mt-2 text-xs text-[var(--md-on-surface-variant)]">
           {isMaimai
-            ? "maimai DX：请输入整数，范围 0–16500。"
-            : "CHUNITHM：请输入小数，范围 0–17.502。"}
+            ? "maimai DX：请输入整数总 Rating，范围 0–16500。"
+            : "CHUNITHM：请输入小数总 Rating，范围 0–17.502。"}
         </p>
       </div>
 
       <div>
-        <label className="mb-2 block text-sm font-semibold text-slate-700">
+        <label className="mb-2 block text-xs font-bold tracking-wider text-[var(--md-on-surface-variant)]">
           分数
         </label>
         <input
           type="number"
           step="1"
           min="0"
+          max="1100000"
           required
           value={score}
           onChange={(e) => setScore(e.target.value)}
-          placeholder="请输入游戏分数"
-          className="w-full rounded-xl border border-cyan-100 px-4 py-3 text-slate-700 outline-none focus:border-cyan-400"
+          placeholder={
+            isMaimai ? "请输入 DX Score（整数）" : "请输入曲目 Score（0–1010000）"
+          }
+          className="w-full rounded-2xl border border-[var(--md-outline-variant)] bg-[var(--md-surface-container-lowest)] px-4 py-3 text-sm text-[var(--md-on-surface)] outline-none transition focus:border-[var(--md-primary)] focus:ring-2 focus:ring-[var(--md-primary)]/20"
         />
       </div>
 
       <div>
-        <label className="mb-2 block text-sm font-semibold text-slate-700">
+        <label className="mb-2 block text-xs font-bold tracking-wider text-[var(--md-on-surface-variant)]">
           成绩取得日期
         </label>
         <input
@@ -369,12 +399,12 @@ export default function ScoreSubmissionForm() {
           max={new Date().toISOString().slice(0, 10)}
           value={achievedOn}
           onChange={(e) => setAchievedOn(e.target.value)}
-          className="w-full rounded-xl border border-cyan-100 px-4 py-3 text-slate-700 outline-none focus:border-cyan-400"
+          className="w-full rounded-2xl border border-[var(--md-outline-variant)] bg-[var(--md-surface-container-lowest)] px-4 py-3 text-sm text-[var(--md-on-surface)] outline-none transition focus:border-[var(--md-primary)] focus:ring-2 focus:ring-[var(--md-primary)]/20"
         />
       </div>
 
       <div>
-        <label className="mb-2 block text-sm font-semibold text-slate-700">
+        <label className="mb-2 block text-xs font-bold tracking-wider text-[var(--md-on-surface-variant)]">
           成绩截图
         </label>
         <input
@@ -383,37 +413,35 @@ export default function ScoreSubmissionForm() {
           accept="image/jpeg,image/png"
           required
           onChange={(e) => setImage(e.target.files?.[0] ?? null)}
-          className="w-full rounded-xl border border-cyan-100 bg-white p-3 text-sm text-slate-600 file:mr-4 file:rounded-lg file:border-0 file:bg-cyan-100 file:px-4 file:py-2 file:font-medium file:text-cyan-700"
+          className="w-full rounded-2xl border border-[var(--md-outline-variant)] bg-[var(--md-surface-container-lowest)] p-3 text-sm text-[var(--md-on-surface-variant)] file:mr-4 file:rounded-full file:border-0 file:bg-[var(--md-primary-container)] file:px-4 file:py-2 file:text-xs file:font-bold file:text-[var(--md-on-primary-container)]"
         />
-        <p className="mt-2 text-xs text-slate-400">
+        <p className="mt-2 text-xs text-[var(--md-on-surface-variant)]">
           支持 JPG、PNG，最大 8 MB。
         </p>
       </div>
 
       {message && (
         <div
-          className={`rounded-xl p-4 text-sm ${
+          className={`rounded-2xl p-4 text-sm font-medium ${
             success
-              ? "bg-green-50 text-green-700"
-              : "bg-amber-50 text-amber-700"
+              ? "bg-[var(--md-primary-container)] text-[var(--md-on-primary-container)]"
+              : "bg-[var(--md-error-container)] text-[var(--md-on-error-container)]"
           }`}
         >
           {message}
         </div>
       )}
 
-      <div className="rounded-xl bg-amber-50 p-4 text-sm leading-6 text-amber-700">
-        提交的成绩会先进入待审核状态。只有完成学籍认证的学生才能提交成绩。
-        曲目不存在时，需要先申请曲目并等待管理员审核。
-        成绩审核通过后，才会进入正式排行榜。
+      <div className="rounded-2xl bg-[var(--md-secondary-container)]/70 p-4 text-xs leading-6 text-[var(--md-on-secondary-container)]">
+        手动上传的截图成绩会进入待审核队列，审核通过后进入全校排行榜；你也可以使用上方查分器一键核验直传。
       </div>
 
       <button
         type="submit"
         disabled={loading}
-        className="w-full rounded-xl bg-cyan-600 px-5 py-3.5 font-semibold text-white transition hover:bg-cyan-700 disabled:cursor-not-allowed disabled:opacity-60"
+        className="w-full rounded-full bg-[var(--md-primary)] px-5 py-3.5 text-sm font-bold text-[var(--md-on-primary)] transition hover:brightness-110 disabled:cursor-not-allowed disabled:opacity-60"
       >
-        {loading ? "正在提交…" : "提交成绩"}
+        {loading ? "正在提交…" : "提交截图成绩"}
       </button>
     </form>
   );

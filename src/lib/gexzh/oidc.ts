@@ -15,6 +15,7 @@ export interface GexzhDiscoveryDocument {
   token_endpoint: string;
   jwks_uri: string;
   userinfo_endpoint?: string;
+  authorization_response_iss_parameter_supported?: boolean;
 }
 
 export interface GexzhTokenResponse {
@@ -30,6 +31,7 @@ export interface GexzhIdTokenClaims {
   iss: string;
   sub: string;
   aud: string | string[];
+  azp?: string;
   exp: number;
   iat: number;
   nonce?: string;
@@ -50,6 +52,108 @@ interface JwkKey {
 
 interface JwksResponse {
   keys?: JwkKey[];
+}
+
+/** 去除环境变量可能误带的成对首尾引号与空白 */
+export function cleanEnvValue(raw: string | undefined): string {
+  if (!raw) return "";
+  const trimmed = raw.trim();
+  if (
+    (trimmed.startsWith('"') && trimmed.endsWith('"')) ||
+    (trimmed.startsWith("'") && trimmed.endsWith("'"))
+  ) {
+    return trimmed.slice(1, -1).trim();
+  }
+  return trimmed;
+}
+
+/** 读取并校验 GEXZH 服务端配置；未填写真实密钥时视为未就绪 */
+export function getGexzhEnvConfig() {
+  const configuredIssuer = cleanEnvValue(process.env.GEXZH_ISSUER);
+  if (configuredIssuer && configuredIssuer !== GEXZH_ISSUER) {
+    throw new Error(
+      `Invalid GEXZH_ISSUER configuration: expected ${GEXZH_ISSUER}.`
+    );
+  }
+
+  const clientId = cleanEnvValue(process.env.GEXZH_CLIENT_ID);
+  const rawSecret = cleanEnvValue(process.env.GEXZH_CLIENT_SECRET);
+  const clientSecret =
+    !rawSecret ||
+    rawSecret.startsWith("<") ||
+    rawSecret.includes("仅在服务端环境中填写")
+      ? ""
+      : rawSecret;
+
+  const redirectUri = cleanEnvValue(process.env.GEXZH_REDIRECT_URI);
+  const scope =
+    cleanEnvValue(process.env.GEXZH_SCOPE) ||
+    cleanEnvValue(process.env.GEXZH_SCOPES) ||
+    "openid profile";
+
+  return {
+    issuer: GEXZH_ISSUER,
+    clientId,
+    clientSecret,
+    redirectUri,
+    scope,
+  };
+}
+
+/** 短期防重放缓存：拒绝重复使用的 OAuth state */
+const consumedStates = new Map<string, number>();
+const STATE_TTL_MS = 15 * 60 * 1000;
+
+export function consumeOAuthStateOnce(state: string): boolean {
+  const now = Date.now();
+  for (const [key, expiresAt] of consumedStates.entries()) {
+    if (expiresAt <= now) {
+      consumedStates.delete(key);
+    }
+  }
+  if (consumedStates.has(state)) {
+    return false;
+  }
+  consumedStates.set(state, now + STATE_TTL_MS);
+  return true;
+}
+
+/** JWKS 内存短期缓存（遇到未知 kid 时自动回源刷新，兼顾性能与密钥轮换） */
+let cachedJwks: { uri: string; keys: JwkKey[]; expiresAt: number } | null = null;
+const JWKS_CACHE_TTL_MS = 5 * 60 * 1000;
+
+async function getJwksKeys(
+  jwksUri: string,
+  forceRefresh = false
+): Promise<JwkKey[]> {
+  const now = Date.now();
+  if (
+    !forceRefresh &&
+    cachedJwks &&
+    cachedJwks.uri === jwksUri &&
+    cachedJwks.expiresAt > now
+  ) {
+    return cachedJwks.keys;
+  }
+
+  const jwksRes = await fetch(jwksUri, {
+    headers: { Accept: "application/json" },
+    cache: "no-store",
+    signal: AbortSignal.timeout(10_000),
+  });
+
+  if (!jwksRes.ok) {
+    throw new Error(`Failed to fetch Gexzh JWKS (HTTP ${jwksRes.status}).`);
+  }
+
+  const jwks = (await jwksRes.json()) as JwksResponse;
+  const keys = Array.isArray(jwks.keys) ? jwks.keys : [];
+  cachedJwks = {
+    uri: jwksUri,
+    keys,
+    expiresAt: now + JWKS_CACHE_TTL_MS,
+  };
+  return keys;
 }
 
 function assertSameIssuerOrigin(urlString: unknown, fieldName: string): URL {
@@ -104,10 +208,17 @@ export async function fetchGexzhDiscovery(): Promise<GexzhDiscoveryDocument> {
     token_endpoint: tokenEndpoint.toString(),
     jwks_uri: jwksUri.toString(),
     userinfo_endpoint: userinfoEndpoint?.toString(),
+    authorization_response_iss_parameter_supported: Boolean(
+      doc.authorization_response_iss_parameter_supported
+    ),
   };
 }
 
-/** 使用 client_secret_basic 表单换取 Token */
+function encodeRfc6749BasicPart(value: string): string {
+  return encodeURIComponent(value).replace(/%20/g, "+");
+}
+
+/** 使用 RFC 6749 client_secret_basic 表单换取 Token */
 export async function exchangeGexzhCode(params: {
   tokenEndpoint: string;
   clientId: string;
@@ -117,7 +228,7 @@ export async function exchangeGexzhCode(params: {
   codeVerifier: string;
 }): Promise<GexzhTokenResponse> {
   const basicCredentials = Buffer.from(
-    `${encodeURIComponent(params.clientId)}:${encodeURIComponent(params.clientSecret)}`,
+    `${encodeRfc6749BasicPart(params.clientId)}:${encodeRfc6749BasicPart(params.clientSecret)}`,
     "utf8"
   ).toString("base64");
 
@@ -141,10 +252,7 @@ export async function exchangeGexzhCode(params: {
   });
 
   if (!response.ok) {
-    const errorText = await response.text().catch(() => "");
-    throw new Error(
-      `Gexzh token exchange failed (HTTP ${response.status}): ${errorText.slice(0, 200)}`
-    );
+    throw new Error(`Gexzh token exchange failed (HTTP ${response.status}).`);
   }
 
   return (await response.json()) as GexzhTokenResponse;
@@ -157,6 +265,17 @@ function decodeBase64UrlJson<T>(segment: string, label: string): T {
   } catch {
     throw new Error(`Invalid Gexzh ID Token ${label}.`);
   }
+}
+
+function findMatchingEs256Key(keys: JwkKey[], kid: string): JwkKey | undefined {
+  return keys.find(
+    (key) =>
+      key.kid === kid &&
+      key.kty === "EC" &&
+      key.crv === "P-256" &&
+      (!key.use || key.use === "sig") &&
+      (!key.alg || key.alg === "ES256")
+  );
 }
 
 /** 使用 /oauth/jwks 验证 ID Token 的 ES256 签名与全部核心声明 */
@@ -180,32 +299,22 @@ export async function verifyGexzhIdToken(params: {
   const claims = decodeBase64UrlJson<GexzhIdTokenClaims>(payloadB64, "payload");
 
   if (header.alg !== "ES256") {
-    throw new Error(`Unsupported Gexzh ID Token algorithm: ${String(header.alg)}`);
+    throw new Error(
+      `Unsupported Gexzh ID Token algorithm: ${String(header.alg)}`
+    );
   }
 
   if (!header.kid || typeof header.kid !== "string") {
     throw new Error("Missing kid in Gexzh ID Token header.");
   }
 
-  const jwksRes = await fetch(params.jwksUri, {
-    headers: { Accept: "application/json" },
-    cache: "no-store",
-    signal: AbortSignal.timeout(10_000),
-  });
-
-  if (!jwksRes.ok) {
-    throw new Error(`Failed to fetch Gexzh JWKS (HTTP ${jwksRes.status}).`);
+  let keys = await getJwksKeys(params.jwksUri, false);
+  let matchedKey = findMatchingEs256Key(keys, header.kid);
+  if (!matchedKey) {
+    // 密钥轮换时强制刷新一次 JWKS
+    keys = await getJwksKeys(params.jwksUri, true);
+    matchedKey = findMatchingEs256Key(keys, header.kid);
   }
-
-  const jwks = (await jwksRes.json()) as JwksResponse;
-  const matchedKey = (jwks.keys ?? []).find(
-    (key) =>
-      key.kid === header.kid &&
-      key.kty === "EC" &&
-      key.crv === "P-256" &&
-      (!key.use || key.use === "sig") &&
-      (!key.alg || key.alg === "ES256")
-  );
 
   if (!matchedKey) {
     throw new Error(`No matching ES256 JWK found for kid=${header.kid}.`);
@@ -219,6 +328,10 @@ export async function verifyGexzhIdToken(params: {
   const signingInput = Buffer.from(`${headerB64}.${payloadB64}`, "ascii");
   const signature = Buffer.from(signatureB64, "base64url");
 
+  if (signature.length !== 64) {
+    throw new Error("Invalid ES256 signature length on Gexzh ID Token.");
+  }
+
   const signatureValid = verify(
     "sha256",
     signingInput,
@@ -230,7 +343,7 @@ export async function verifyGexzhIdToken(params: {
     throw new Error("Gexzh ID Token signature verification failed.");
   }
 
-  // 校验标准 OIDC Claims: iss, aud, iat, exp, nonce, sub
+  // 校验标准 OIDC Claims: iss, aud, azp, iat, exp, nonce, sub
   if (claims.iss !== GEXZH_ISSUER) {
     throw new Error(`Invalid Gexzh ID Token issuer: ${String(claims.iss)}`);
   }
@@ -238,6 +351,9 @@ export async function verifyGexzhIdToken(params: {
   const audList = Array.isArray(claims.aud) ? claims.aud : [claims.aud];
   if (!audList.includes(params.expectedClientId)) {
     throw new Error("Gexzh ID Token audience mismatch.");
+  }
+  if (audList.length > 1 && claims.azp && claims.azp !== params.expectedClientId) {
+    throw new Error("Gexzh ID Token authorized party (azp) mismatch.");
   }
 
   const nowSec = Math.floor(Date.now() / 1000);
@@ -319,7 +435,11 @@ export function sanitizeReturnTo(
 ): string {
   if (!raw || typeof raw !== "string") return fallback;
   const trimmed = raw.trim();
-  if (!trimmed.startsWith("/") || trimmed.startsWith("//") || trimmed.includes("\\")) {
+  if (
+    !trimmed.startsWith("/") ||
+    trimmed.startsWith("//") ||
+    trimmed.includes("\\")
+  ) {
     return fallback;
   }
   try {

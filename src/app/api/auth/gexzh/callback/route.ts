@@ -1,13 +1,15 @@
 import { createHash, randomBytes, timingSafeEqual } from "node:crypto";
+import { createServerClient, type CookieOptions } from "@supabase/ssr";
 import { NextRequest, NextResponse, connection } from "next/server";
-import { createClient } from "@/lib/supabase/server";
 import { createAdminClient } from "@/lib/supabase/admin";
 import { decryptToken, encryptToken } from "@/lib/crypto";
 import {
   GEXZH_ISSUER,
+  consumeOAuthStateOnce,
   exchangeGexzhCode,
   fetchGexzhDiscovery,
   fetchGexzhUserInfo,
+  getGexzhEnvConfig,
   sanitizeReturnTo,
   verifyGexzhIdToken,
 } from "@/lib/gexzh/oidc";
@@ -27,13 +29,19 @@ interface GexzhOAuthTransaction {
   createdAt: number;
 }
 
+type PendingCookie = {
+  name: string;
+  value: string;
+  options?: CookieOptions;
+};
+
 function resolveRedirectUri(
   request: NextRequest,
+  configuredRedirectUri: string,
   transaction?: GexzhOAuthTransaction
 ): string {
   if (transaction?.redirectUri) return transaction.redirectUri;
-  const configured = process.env.GEXZH_REDIRECT_URI?.trim();
-  if (configured) return configured;
+  if (configuredRedirectUri) return configuredRedirectUri;
   return new URL(
     "/api/auth/gexzh/callback",
     getPublicOrigin(request)
@@ -46,19 +54,41 @@ function safeCompare(a: string, b: string): boolean {
   return left.length === right.length && timingSafeEqual(left, right);
 }
 
-function appendQueryParam(relativePath: string, key: string, value: string): string {
+function appendQueryParam(
+  relativePath: string,
+  key: string,
+  value: string
+): string {
   const url = new URL(relativePath, "https://local.invalid");
   url.searchParams.set(key, value);
   return `${url.pathname}${url.search}${url.hash}`;
 }
 
-function buildClearedRedirect(request: NextRequest, relativeTarget: string) {
+function buildRedirectWithCookies(
+  request: NextRequest,
+  relativeTarget: string,
+  pendingCookies: Map<string, PendingCookie>
+) {
   const safePath = sanitizeReturnTo(relativeTarget, "/login");
   const response = NextResponse.redirect(buildPublicUrl(request, safePath));
+  const isProd = process.env.NODE_ENV === "production";
 
+  for (const { name, value, options } of pendingCookies.values()) {
+    const restOptions = { ...(options ?? {}) };
+    // 严格保持 host-only 会话：禁止显式写入 domain
+    delete restOptions.domain;
+    response.cookies.set(name, value, {
+      ...restOptions,
+      path: restOptions.path || "/",
+      sameSite: "lax",
+      secure: isProd,
+    });
+  }
+
+  // 清理本次 OAuth 事务 Cookie
   response.cookies.set(COOKIE_NAME, "", {
     httpOnly: true,
-    secure: process.env.NODE_ENV === "production",
+    secure: isProd,
     sameSite: "lax",
     path: "/api/auth/gexzh",
     maxAge: 0,
@@ -85,13 +115,17 @@ function buildSyntheticEmail(sub: string): string {
 export async function GET(request: NextRequest) {
   await connection();
 
+  const pendingCookies = new Map<string, PendingCookie>();
   let fallbackBase = "/login";
 
   try {
     const cookie = request.cookies.get(COOKIE_NAME)?.value;
     if (!cookie) {
-      console.error("Gexzh OAuth callback failed: transaction cookie missing.");
-      return buildClearedRedirect(request, "/login?gexzh=oauth_error");
+      return buildRedirectWithCookies(
+        request,
+        "/login?gexzh=oauth_error",
+        pendingCookies
+      );
     }
 
     const transaction = JSON.parse(
@@ -112,61 +146,89 @@ export async function GET(request: NextRequest) {
       Date.now() - transaction.createdAt > 10 * 60 * 1000 ||
       transaction.createdAt > Date.now() + 30 * 1000
     ) {
-      console.error("Gexzh OAuth callback failed: invalid or expired transaction.");
-      return buildClearedRedirect(
+      return buildRedirectWithCookies(
         request,
-        appendQueryParam(fallbackBase, "gexzh", "oauth_error")
+        appendQueryParam(fallbackBase, "gexzh", "oauth_error"),
+        pendingCookies
       );
     }
 
-    // 检查 state
+    // 校验 state
     const returnedState = request.nextUrl.searchParams.get("state");
     if (!returnedState || !safeCompare(returnedState, transaction.state)) {
-      console.error("Gexzh OAuth callback failed: state mismatch.");
-      return buildClearedRedirect(
+      return buildRedirectWithCookies(
         request,
-        appendQueryParam(fallbackBase, "gexzh", "oauth_error")
+        appendQueryParam(fallbackBase, "gexzh", "oauth_error"),
+        pendingCookies
       );
     }
 
-    // 检查发行方 iss（若回调携带 iss 参数，必须严格等于 https://gexzh.com）
+    // 防重复提交 / 重放
+    if (!consumeOAuthStateOnce(transaction.state)) {
+      return buildRedirectWithCookies(
+        request,
+        appendQueryParam(fallbackBase, "gexzh", "oauth_error"),
+        pendingCookies
+      );
+    }
+
+    // 校验发行方 iss（回调若携带 iss 必须严格等于 https://gexzh.com）
     const returnedIss = request.nextUrl.searchParams.get("iss");
-    if (returnedIss && returnedIss !== GEXZH_ISSUER) {
-      console.error("Gexzh OAuth callback failed: issuer mismatch.");
-      return buildClearedRedirect(
+    if (returnedIss !== null && returnedIss !== GEXZH_ISSUER) {
+      return buildRedirectWithCookies(
         request,
-        appendQueryParam(fallbackBase, "gexzh", "oauth_error")
+        appendQueryParam(fallbackBase, "gexzh", "oauth_error"),
+        pendingCookies
       );
     }
 
-    // 用户取消授权时清理本次尝试并恢复原页面
+    // 用户取消授权时清理本次尝试并恢复原页面（不覆盖原页 URL 路径）
     if (request.nextUrl.searchParams.has("error")) {
-      const cancelTarget = mode === "bind" ? "/profile" : returnTo === "/" ? "/login" : returnTo;
-      return buildClearedRedirect(
-        request,
-        appendQueryParam(cancelTarget, "gexzh", "denied")
-      );
+      const cancelTarget =
+        mode === "bind"
+          ? "/profile?gexzh=denied"
+          : returnTo === "/"
+            ? "/login?gexzh=denied"
+            : returnTo;
+      return buildRedirectWithCookies(request, cancelTarget, pendingCookies);
     }
 
     const code = request.nextUrl.searchParams.get("code");
     if (!code) {
-      return buildClearedRedirect(
+      return buildRedirectWithCookies(
         request,
-        appendQueryParam(fallbackBase, "gexzh", "oauth_error")
+        appendQueryParam(fallbackBase, "gexzh", "oauth_error"),
+        pendingCookies
       );
     }
 
-    const clientId = process.env.GEXZH_CLIENT_ID?.trim();
-    const clientSecret = process.env.GEXZH_CLIENT_SECRET?.trim();
-    if (!clientId || !clientSecret) {
-      console.error("Gexzh OAuth callback failed: client credentials missing.");
-      return buildClearedRedirect(
+    const envConfig = getGexzhEnvConfig();
+    if (!envConfig.clientId || !envConfig.clientSecret) {
+      return buildRedirectWithCookies(
         request,
-        appendQueryParam(fallbackBase, "gexzh", "missing_config")
+        appendQueryParam(fallbackBase, "gexzh", "missing_config"),
+        pendingCookies
       );
     }
 
-    const supabaseAuth = await createClient();
+    // 直接将 Supabase SSR 客户端绑定到当前请求与即将返回的 Redirect Response
+    const supabaseAuth = createServerClient(
+      process.env.NEXT_PUBLIC_SUPABASE_URL!,
+      process.env.NEXT_PUBLIC_SUPABASE_ANON_KEY!,
+      {
+        cookies: {
+          getAll() {
+            return request.cookies.getAll();
+          },
+          setAll(cookiesToSet) {
+            for (const item of cookiesToSet) {
+              request.cookies.set(item.name, item.value);
+              pendingCookies.set(item.name, item);
+            }
+          },
+        },
+      }
+    );
 
     // 绑定模式必须确认当前会话仍是发起绑定的同一个校园账号
     if (mode === "bind") {
@@ -175,18 +237,40 @@ export async function GET(request: NextRequest) {
         error: authError,
       } = await supabaseAuth.auth.getUser();
 
-      if (authError || !user || !transaction.userId || user.id !== transaction.userId) {
-        return buildClearedRedirect(request, "/profile?gexzh=session_mismatch");
+      if (
+        authError ||
+        !user ||
+        !transaction.userId ||
+        user.id !== transaction.userId
+      ) {
+        return buildRedirectWithCookies(
+          request,
+          "/profile?gexzh=session_mismatch",
+          pendingCookies
+        );
       }
     }
 
     const discovery = await fetchGexzhDiscovery();
-    const redirectUri = resolveRedirectUri(request, transaction);
+
+    // 若发现文档声明支持 RFC 9207 authorization_response_iss_parameter_supported，则强制要求回调包含匹配的 iss
+    if (
+      discovery.authorization_response_iss_parameter_supported &&
+      returnedIss !== GEXZH_ISSUER
+    ) {
+      throw new Error("Missing or mismatched iss parameter in Gexzh callback.");
+    }
+
+    const redirectUri = resolveRedirectUri(
+      request,
+      envConfig.redirectUri,
+      transaction
+    );
 
     const tokens = await exchangeGexzhCode({
       tokenEndpoint: discovery.token_endpoint,
-      clientId,
-      clientSecret,
+      clientId: envConfig.clientId,
+      clientSecret: envConfig.clientSecret,
       code,
       redirectUri,
       codeVerifier: transaction.verifier,
@@ -199,15 +283,18 @@ export async function GET(request: NextRequest) {
     const claims = await verifyGexzhIdToken({
       idToken: tokens.id_token,
       jwksUri: discovery.jwks_uri,
-      expectedClientId: clientId,
+      expectedClientId: envConfig.clientId,
       expectedNonce: transaction.nonce,
     });
 
     const gexzhSub = claims.sub.trim();
+    // 使用 iss + sub 组合标识账号（同时向后兼容仅存 sub 的历史记录）
+    const canonicalProviderUserId = `${GEXZH_ISSUER}|${gexzhSub}`;
+
     let displayNickname =
       claims.nickname || claims.name || claims.preferred_username;
 
-    // 仅在包含 profile 权限且存在 access_token 与 userinfo 端点时按需读取昵称
+    // 仅在获批且请求了 profile 权限时按需读取 userinfo 并比对 sub
     const requestedScopes = (transaction.scope || "").split(/\s+/);
     if (
       !displayNickname &&
@@ -241,24 +328,30 @@ export async function GET(request: NextRequest) {
       ? encryptToken(tokens.refresh_token)
       : null;
 
-    // 查询该鸽小站 sub 是否已绑定过本站账号
-    const { data: existingBySub, error: lookupError } = await supabaseAdmin
+    // 查询该 (iss, sub) 是否已绑定过本站账号（不按昵称合并同名账号）
+    const { data: existingRows, error: lookupError } = await supabaseAdmin
       .from("provider_connections")
-      .select("user_id")
+      .select("user_id, provider_user_id")
       .eq("provider", "gexzh")
-      .eq("provider_user_id", gexzhSub)
-      .maybeSingle();
+      .in("provider_user_id", [canonicalProviderUserId, gexzhSub])
+      .limit(1);
 
     if (lookupError) {
-      throw new Error(`Unable to query Gexzh binding: ${lookupError.message}`);
+      throw new Error("Unable to query Gexzh binding.");
     }
+
+    const existingBySub = existingRows?.[0] ?? null;
 
     // ============ 分支 1：老用户绑定模式 ============
     if (mode === "bind") {
       const currentUserId = transaction.userId as string;
 
       if (existingBySub && existingBySub.user_id !== currentUserId) {
-        return buildClearedRedirect(request, "/profile?gexzh=already_bound");
+        return buildRedirectWithCookies(
+          request,
+          "/profile?gexzh=already_bound",
+          pendingCookies
+        );
       }
 
       const { error: bindError } = await supabaseAdmin
@@ -267,7 +360,7 @@ export async function GET(request: NextRequest) {
           {
             user_id: currentUserId,
             provider: "gexzh",
-            provider_user_id: gexzhSub,
+            provider_user_id: canonicalProviderUserId,
             encrypted_access_token: encryptedAccessToken,
             encrypted_refresh_token: encryptedRefreshToken,
             expires_at: expiresAt,
@@ -277,23 +370,20 @@ export async function GET(request: NextRequest) {
         );
 
       if (bindError) {
-        throw new Error(`Unable to save Gexzh binding: ${bindError.message}`);
+        throw new Error("Unable to save Gexzh binding.");
       }
 
-      // 绑定鸽小站即免学籍认证
-      const { error: verifyError } = await supabaseAdmin
+      // 绑定鸽小站直接免学籍认证
+      await supabaseAdmin
         .from("profiles")
         .update({ student_verification_status: "verified" })
         .eq("user_id", currentUserId);
 
-      if (verifyError) {
-        console.error(
-          "Failed to auto-verify profile after Gexzh bind:",
-          verifyError
-        );
-      }
-
-      return buildClearedRedirect(request, "/profile?gexzh=connected");
+      return buildRedirectWithCookies(
+        request,
+        "/profile?gexzh=connected",
+        pendingCookies
+      );
     }
 
     // ============ 分支 2：鸽小站一键登录模式 ============
@@ -313,10 +403,10 @@ export async function GET(request: NextRequest) {
 
       targetEmail = existingAuthUser.user.email;
 
-      // 刷新凭据与学籍认证状态
       await supabaseAdmin
         .from("provider_connections")
         .update({
+          provider_user_id: canonicalProviderUserId,
           encrypted_access_token: encryptedAccessToken,
           encrypted_refresh_token: encryptedRefreshToken,
           expires_at: expiresAt,
@@ -350,25 +440,15 @@ export async function GET(request: NextRequest) {
         });
 
       if (createError || !created?.user) {
-        throw new Error(
-          `Unable to create user for Gexzh login: ${createError?.message || "unknown error"}`
-        );
+        throw new Error("Unable to create user for Gexzh login.");
       }
 
       targetUserId = created.user.id;
 
-      // 确保 profiles 为 verified（免学籍认证）
-      const { error: verifyError } = await supabaseAdmin
+      await supabaseAdmin
         .from("profiles")
         .update({ student_verification_status: "verified" })
         .eq("user_id", targetUserId);
-
-      if (verifyError) {
-        console.error(
-          "Failed to auto-verify new Gexzh user profile:",
-          verifyError
-        );
-      }
 
       const { error: linkError } = await supabaseAdmin
         .from("provider_connections")
@@ -376,7 +456,7 @@ export async function GET(request: NextRequest) {
           {
             user_id: targetUserId,
             provider: "gexzh",
-            provider_user_id: gexzhSub,
+            provider_user_id: canonicalProviderUserId,
             encrypted_access_token: encryptedAccessToken,
             encrypted_refresh_token: encryptedRefreshToken,
             expires_at: expiresAt,
@@ -386,11 +466,11 @@ export async function GET(request: NextRequest) {
         );
 
       if (linkError) {
-        throw new Error(`Unable to link Gexzh account: ${linkError.message}`);
+        throw new Error("Unable to link Gexzh account.");
       }
     }
 
-    // 为该用户生成一次性 magiclink token 并直接在服务端建立 Supabase 会话 Cookie
+    // 建立本站会话 Cookie（pendingCookies 将直接写入返回的 Redirect 响应）
     const { data: linkData, error: linkGenError } =
       await supabaseAdmin.auth.admin.generateLink({
         type: "magiclink",
@@ -399,9 +479,7 @@ export async function GET(request: NextRequest) {
 
     const tokenHash = linkData?.properties?.hashed_token;
     if (linkGenError || !tokenHash) {
-      throw new Error(
-        `Unable to establish session: ${linkGenError?.message || "missing token_hash"}`
-      );
+      throw new Error("Unable to establish session link.");
     }
 
     const { error: verifyOtpError } = await supabaseAuth.auth.verifyOtp({
@@ -410,16 +488,20 @@ export async function GET(request: NextRequest) {
     });
 
     if (verifyOtpError) {
-      throw new Error(`Unable to verify session token: ${verifyOtpError.message}`);
+      throw new Error("Unable to verify session token.");
     }
 
     const finalTarget = isNewUser ? "/profile?gexzh=welcome" : returnTo;
-    return buildClearedRedirect(request, finalTarget);
+    return buildRedirectWithCookies(request, finalTarget, pendingCookies);
   } catch (error) {
-    console.error("Gexzh OAuth callback error:", error);
-    return buildClearedRedirect(
+    console.error(
+      "Gexzh OAuth callback error:",
+      error instanceof Error ? error.message : "unknown error"
+    );
+    return buildRedirectWithCookies(
       request,
-      appendQueryParam(fallbackBase, "gexzh", "oauth_error")
+      appendQueryParam(fallbackBase, "gexzh", "oauth_error"),
+      pendingCookies
     );
   }
 }

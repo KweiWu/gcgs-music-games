@@ -2,26 +2,16 @@ import { createHash, randomBytes } from "node:crypto";
 import { NextRequest, NextResponse, connection } from "next/server";
 import { createClient } from "@/lib/supabase/server";
 import { encryptToken } from "@/lib/crypto";
-import { fetchGexzhDiscovery, sanitizeReturnTo } from "@/lib/gexzh/oidc";
+import {
+  fetchGexzhDiscovery,
+  getGexzhEnvConfig,
+  sanitizeReturnTo,
+} from "@/lib/gexzh/oidc";
 import { buildPublicUrl, getPublicOrigin } from "@/lib/request-origin";
 
 const COOKIE_NAME = "gexzh_oauth_transaction";
 
 type GexzhMode = "login" | "bind";
-
-function resolveRedirectUri(request: NextRequest): string {
-  const configured = process.env.GEXZH_REDIRECT_URI?.trim();
-  if (configured) return configured;
-  return new URL(
-    "/api/auth/gexzh/callback",
-    getPublicOrigin(request)
-  ).toString();
-}
-
-function resolveScopes(): string {
-  const configured = process.env.GEXZH_SCOPES?.trim();
-  return configured || "openid";
-}
 
 function redirectWithError(
   request: NextRequest,
@@ -54,14 +44,18 @@ export async function GET(request: NextRequest) {
       userId = user.id;
     }
 
-    const clientId = process.env.GEXZH_CLIENT_ID?.trim();
-    if (!clientId) {
-      console.error("Gexzh OAuth connect failed: GEXZH_CLIENT_ID is missing.");
+    const envConfig = getGexzhEnvConfig();
+    if (!envConfig.clientId || !envConfig.clientSecret) {
+      console.warn(
+        "Gexzh OAuth connect skipped: GEXZH_CLIENT_ID or GEXZH_CLIENT_SECRET is not configured."
+      );
       return redirectWithError(request, mode, "missing_config");
     }
 
-    const redirectUri = resolveRedirectUri(request);
-    const scope = resolveScopes();
+    const redirectUri =
+      envConfig.redirectUri ||
+      new URL("/api/auth/gexzh/callback", getPublicOrigin(request)).toString();
+    const scope = envConfig.scope;
     const defaultReturnTo = mode === "bind" ? "/profile" : "/";
     const returnTo = sanitizeReturnTo(
       request.nextUrl.searchParams.get("returnTo"),
@@ -90,7 +84,7 @@ export async function GET(request: NextRequest) {
     const authorizationUrl = new URL(discovery.authorization_endpoint);
     authorizationUrl.search = new URLSearchParams({
       response_type: "code",
-      client_id: clientId,
+      client_id: envConfig.clientId,
       redirect_uri: redirectUri,
       scope,
       state,
@@ -101,6 +95,7 @@ export async function GET(request: NextRequest) {
 
     const response = NextResponse.redirect(authorizationUrl);
 
+    // Host-only（不设置 domain）、HttpOnly、SameSite=Lax、生产环境 Secure
     response.cookies.set(
       COOKIE_NAME,
       encryptToken(JSON.stringify(transaction)),
@@ -115,7 +110,10 @@ export async function GET(request: NextRequest) {
 
     return response;
   } catch (error) {
-    console.error("Gexzh OAuth connect error:", error);
+    console.error(
+      "Gexzh OAuth connect error:",
+      error instanceof Error ? error.message : "unknown error"
+    );
     return redirectWithError(request, mode, "oauth_error");
   }
 }
